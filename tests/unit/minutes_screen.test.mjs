@@ -91,7 +91,8 @@ function makeRecord(id, overrides = {}) {
 function setReactValue(el, value) {
   const propKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
   if (propKey && typeof el[propKey]?.onChange === "function") {
-    el[propKey].onChange({ target: { value } });
+    el.value = value;
+    el[propKey].onChange({ target: el, currentTarget: el });
   } else {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -132,6 +133,8 @@ function mountWithMockHost({
   route = { section: "all", view: "list", record_id: null, segment_id: null },
   audioCapture = false,
   onAudioSession = null,
+  textAssist = false,
+  onTextAssist = null,
 } = {}) {
   const rows = [...records];
   let currentRoute = { ...route };
@@ -183,6 +186,7 @@ function mountWithMockHost({
         "records.create",
         "records.update",
         "screen.route.patch",
+        ...(textAssist ? ["screen.text-assist"] : []),
       ],
       route: { ...currentRoute },
       read_observations: [],
@@ -274,6 +278,12 @@ function mountWithMockHost({
     }
     if (msg?.op !== "call") return;
     calls.push({ verb: msg.verb, args: msg.args });
+    if (msg.verb === "screen.text-assist") {
+      Promise.resolve(onTextAssist?.(msg.args) ?? null).then((data) => {
+        hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: true, data });
+      });
+      return;
+    }
     if (msg.verb === "records.list") {
       hostPort.postMessage({
         v: 2,
@@ -335,6 +345,87 @@ function mountWithMockHost({
 
   return { container: mountedEl, calls, audioCommands, emitAudio, rows };
 }
+
+async function openSummaryEditor(options = {}) {
+  const record = makeRecord("meeting-assist", { profile: { summary: "", transcript: "會議記錄".repeat(4000) } });
+  const host = mountWithMockHost({
+    records: [record, makeRecord("unrelated", { profile: { transcript: "unrelated secret" } })],
+    route: { section: "all", view: "list", record_id: record.id, segment_id: null },
+    ...options,
+  });
+  await waitFor(() => [...host.container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Edit minutes"));
+  [...host.container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Edit minutes").click();
+  await waitFor(() => host.container.querySelector("#mm-edit-form"));
+  return { ...host, summary: host.container.querySelector(".mm-summary-input") };
+}
+
+describe("Executive summary ghost text", () => {
+  test("old hosts keep ordinary Tab behavior without assistance calls", async () => {
+    const { summary, calls } = await openSummaryEditor();
+    summary.focus();
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    summary.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    expect(calls.some((call) => call.verb === "screen.text-assist")).toBe(false);
+  });
+
+  test("bounds selected evidence, drops stale replies, and inserts only on plain Tab", async () => {
+    let resolveFirst;
+    let requests = 0;
+    const { summary, calls, container } = await openSummaryEditor({
+      textAssist: true,
+      onTextAssist: (args) => {
+        if (args.op === "available") return { enabled: true };
+        if (args.op !== "request") return null;
+        requests += 1;
+        if (requests === 1) return new Promise((resolve) => { resolveFirst = () => resolve({ request_id: args.request_id, completion: " stale" }); });
+        return { request_id: args.request_id, completion: " next" };
+      },
+    });
+    summary.focus();
+    await waitFor(() => requests === 1);
+    const first = calls.find((call) => call.args.op === "request").args;
+    expect(new TextEncoder().encode(JSON.stringify(first)).length).toBeLessThanOrEqual(16384);
+    expect(first.source.length).toBeLessThanOrEqual(12000);
+    expect(first.source).toContain("meeting-assist");
+    expect(first.source).not.toContain("unrelated secret");
+    setReactValue(summary, "Draft");
+    await waitFor(() => calls.some((call) => call.args.op === "cancel"));
+    resolveFirst();
+    await waitFor(() => requests === 2);
+    await waitFor(() => container.querySelector(".mm-summary-ghost")?.textContent === " next");
+    const shiftTab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    summary.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(false);
+    const composingTab = new KeyboardEvent("keydown", { key: "Tab", isComposing: true, bubbles: true, cancelable: true });
+    summary.dispatchEvent(composingTab);
+    expect(composingTab.defaultPrevented).toBe(false);
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    summary.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    await waitFor(() => summary.value === "Draft next");
+    expect(calls.some((call) => call.verb === "records.update")).toBe(false);
+  });
+
+  test("Escape dismisses ghost without inserting or saving", async () => {
+    const { summary, calls, container } = await openSummaryEditor({
+      textAssist: true,
+      onTextAssist: (args) => args.op === "available"
+        ? { enabled: true }
+        : args.op === "request" ? { request_id: args.request_id, completion: " text" } : null,
+    });
+    summary.focus();
+    await waitFor(() => container.querySelector(".mm-summary-ghost"));
+    summary.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await waitFor(() => !container.querySelector(".mm-summary-ghost"));
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    summary.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    expect(summary.value).toBe("");
+    expect(calls.some((call) => call.verb === "records.update")).toBe(false);
+  });
+});
 
 describe("Meeting minutes domain model & dedicated full-page screen interactions", () => {
   test("derives generated titles from discussion while never overwriting user-set titles", () => {

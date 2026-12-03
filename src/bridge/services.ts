@@ -17,6 +17,10 @@ export interface CallArgs {
     profile: unknown;
     consent_provenance?: unknown;
   };
+  "screen.text-assist":
+    | { op: "available" }
+    | { op: "request"; request_id: string; draft: string; source: string }
+    | { op: "cancel"; request_id: string };
   "screen.route.patch": {
     section?: "all" | "new" | "followups";
     view?: "list" | "new";
@@ -27,7 +31,7 @@ export interface CallArgs {
 }
 
 // Closed field allowlist checked at runtime before serialization and parsed statically by screen_inputs.mjs.
-export const CALL_FIELDS: Record<keyof CallArgs, readonly string[]> = {
+export const CALL_FIELDS: Record<Exclude<keyof CallArgs, "screen.text-assist">, readonly string[]> = {
   "records.list": ["query", "limit", "cursor"],
   "records.show": ["record_id"],
   "records.create": ["record_id", "profile", "consent_provenance"],
@@ -42,7 +46,7 @@ export function measureArgsBytes(args: Bag): number {
 }
 
 export function cleanArgs(verb: string, args: Bag): Bag {
-  const fields = CALL_FIELDS[verb as keyof CallArgs] as readonly string[] | undefined;
+  const fields = CALL_FIELDS[verb as keyof typeof CALL_FIELDS] as readonly string[] | undefined;
   if (!fields || !args || typeof args !== "object" || Array.isArray(args)) {
     throw new ApiError("Unlisted Meeting minutes operation", 400);
   }

@@ -1253,6 +1253,35 @@
   line-height: 1.5;
 }
 
+.mm-summary-assist {
+  position: relative;
+}
+
+.mm-summary-mirror {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  padding-block: .5rem;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  color: transparent;
+}
+
+.mm-summary-mirror .mm-summary-ghost {
+  color: var(--color-ink-400);
+}
+
+.mm-summary-assist:has(.mm-summary-mirror) .mm-summary-input {
+  position: relative;
+  background: transparent;
+}
+
+.mm-summary-assist:has(.mm-summary-mirror) .mm-summary-input::placeholder {
+  color: transparent;
+}
+
 .mm-create-textarea {
   min-height: 13rem;
 }
