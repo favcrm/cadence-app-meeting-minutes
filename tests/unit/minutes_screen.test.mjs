@@ -91,8 +91,7 @@ function makeRecord(id, overrides = {}) {
 function setReactValue(el, value) {
   const propKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
   if (propKey && typeof el[propKey]?.onChange === "function") {
-    el.value = value;
-    el[propKey].onChange({ target: el, currentTarget: el });
+    el[propKey].onChange({ target: { value } });
   } else {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -390,10 +389,13 @@ describe("Executive summary ghost text", () => {
     expect(first.source.length).toBeLessThanOrEqual(12000);
     expect(first.source).toContain("meeting-assist");
     expect(first.source).not.toContain("unrelated secret");
-    setReactValue(summary, "Draft");
+    summary.value = "Draft";
+    summary.setSelectionRange(summary.value.length, summary.value.length);
+    const propKey = Object.keys(summary).find((key) => key.startsWith("__reactProps$"));
+    summary[propKey].onChange({ target: summary, currentTarget: summary });
     await waitFor(() => calls.some((call) => call.args.op === "cancel"));
     resolveFirst();
-    await waitFor(() => requests === 2);
+    await waitFor(() => requests === 2 && calls.some((call) => call.args.op === "request" && call.args.draft === "Draft"));
     await waitFor(() => container.querySelector(".mm-summary-ghost")?.textContent === " next");
     const shiftTab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
     summary.dispatchEvent(shiftTab);
