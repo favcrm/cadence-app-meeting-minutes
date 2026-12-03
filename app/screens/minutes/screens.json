@@ -16,8 +16,8 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 156104,
-      "sha256": "sha256:60b7ad67fb1b4b2032d886d455f94722ab0dd1e3eda7ce799a9d03cbeee1efa1"
+      "size": 156463,
+      "sha256": "sha256:bb3a0c88236924cf5e7909dcaa41084a949d260b2668eff022817fad5c7efb25"
     },
     {
       "name": "minutes.css",
@@ -27,7 +27,7 @@
     }
   ],
   "provenance": {
-    "source_digest": "sha256:6341bdcfbb46bb93d24121878ed0cdc0f89149d3afea71e5046ed9ff17c3ba5b",
+    "source_digest": "sha256:3a3df8412f11513db1679f257badfe47654aea4a17ff8cd58f938583f00969a2",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },

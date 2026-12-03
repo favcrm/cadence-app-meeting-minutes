@@ -17,9 +17,9 @@ export interface CallArgs {
     profile: unknown;
     consent_provenance?: unknown;
   };
-  "screen.text-assist":
+  "screen.text-assist.v2":
     | { op: "available" }
-    | { op: "request"; request_id: string; draft: string; source: string }
+    | { op: "request"; request_id: string; draft: string; context: { kind: "minutes_record"; record_id: string; revision: number } }
     | { op: "cancel"; request_id: string };
   "screen.route.patch": {
     section?: "all" | "new" | "followups";
@@ -31,7 +31,7 @@ export interface CallArgs {
 }
 
 // Closed field allowlist checked at runtime before serialization and parsed statically by screen_inputs.mjs.
-export const CALL_FIELDS: Record<Exclude<keyof CallArgs, "screen.text-assist">, readonly string[]> = {
+export const CALL_FIELDS: Record<Exclude<keyof CallArgs, "screen.text-assist.v2">, readonly string[]> = {
   "records.list": ["query", "limit", "cursor"],
   "records.show": ["record_id"],
   "records.create": ["record_id", "profile", "consent_provenance"],

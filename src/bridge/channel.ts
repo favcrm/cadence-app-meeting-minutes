@@ -28,7 +28,7 @@ function createMinutesBridge(): ScreenBridge<MinutesSection, MinutesView, ApiErr
     surfaces: false,
     locale: true,
     audio: "v2",
-    calls: { ...CALL_FIELDS, "screen.text-assist": ["op", "request_id", "draft", "source"] },
+    calls: { ...CALL_FIELDS, "screen.text-assist.v2": ["op", "request_id", "draft", "context"] },
     argBytes: SCREEN_SERVICE_ARGS_BYTES,
     writeVerbs: ["records.create", "records.update"],
     route: {
