@@ -8,6 +8,7 @@ import {
   serviceCall,
 } from "../../bridge/services";
 import { useMinutesText } from "./i18n";
+import SummaryAssist from "./SummaryAssist";
 import {
   createSubItemId,
   normalizeParticipants,
@@ -376,13 +377,14 @@ export default function MeetingEditForm({
 
       <Field label={t("fieldSummaryLabel")}>
         {(control) => (
-          <textarea
+          <SummaryAssist
             {...control}
-            rows={4}
-            className="field"
+            scope={scope}
+            record={record}
+            transcript={transcript}
             value={summary}
             placeholder={t("fieldSummaryPlaceholder")}
-            onChange={(e) => setSummary(e.target.value)}
+            onChange={setSummary}
           />
         )}
       </Field>
