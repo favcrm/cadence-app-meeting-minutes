@@ -9,11 +9,6 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      cadence_version:
-        description: "Exact Cadence release whose checker supplies canonical digest/inventory (default: v0.5.2)"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -37,27 +32,8 @@ jobs:
       - name: Install locked publisher dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install the exact pinned Cadence CLI
-        env:
-          CADENCE_VERSION: ${{ inputs.cadence_version || vars.CADENCE_TARGET_VERSION || 'v0.5.2' }}
-        run: |
-          set -euo pipefail
-          version="${CADENCE_VERSION#v}"
-          archive="cadence-v${version}-x86_64-linux.tar.gz"
-          curl --fail --location --retry 3 \
-            "https://github.com/favcrm/cadence/releases/download/v${version}/${archive}" \
-            --output /tmp/cadence.tgz
-          if [ "$version" = "0.5.2" ]; then
-            printf '%s  %s\n' b42fed8dbfec9ce92a681403b21ffe490c3d57870b058bc8482ef0fa1af2dc98 /tmp/cadence.tgz | sha256sum --check
-          elif [ "$version" = "0.3.22" ]; then
-            printf '%s  %s\n' f52fc13fcf6b606ffbc63279162a435b67d562df8e455b05da4acf2677073dc4 /tmp/cadence.tgz | sha256sum --check
-          fi
-          mkdir -p /tmp/cadence-bin
-          tar -xzf /tmp/cadence.tgz -C /tmp/cadence-bin
-          bin=$(dirname "$(find /tmp/cadence-bin -name cadence -type f | head -1)")
-          chmod +x "$bin/cadence"
-          echo "$bin" >> "$GITHUB_PATH"
-          echo "Canonical checker Cadence ${version}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the pinned Cadence validator
+        run: bash .github/scripts/install-cadence-validator.sh
 
       - name: Inspect the bundle for its canonical digest and inventory
         run: |
