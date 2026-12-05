@@ -1,6 +1,7 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import React from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { channel } from "../../src/bridge/channel.ts";
 import { resetScopeForTests } from "../../src/bridge/scope.ts";
@@ -421,6 +422,36 @@ describe("Executive summary ghost text", () => {
     await waitFor(() => summary.value === "Draft next");
     expect(calls.some((call) => call.verb === "records.update")).toBe(false);
   });
+
+  test("a lost suggestion reply does not prevent saving the edited summary", async () => {
+    let replyLate;
+    const { summary, calls, container } = await openSummaryEditor({
+      record: makeRecord("meeting-assist", { profile: { summary: "", transcript: "Decisions from the synthetic meeting." } }),
+      textAssist: true,
+      onTextAssist: (args) => {
+        if (args.op === "available") return { enabled: true };
+        if (args.op === "request") {
+          return new Promise((resolve) => {
+            replyLate = () => resolve({ request_id: args.request_id, completion: " stale" });
+          });
+        }
+        return null;
+      },
+    });
+    summary.focus();
+    await waitFor(() => replyLate);
+    await waitFor(() => calls.some((call) => call.args.op === "cancel"), 8500);
+    replyLate();
+    summary.value = "Manual summary";
+    summary.setSelectionRange(summary.value.length, summary.value.length);
+    const propKey = Object.keys(summary).find((key) => key.startsWith("__reactProps$"));
+    flushSync(() => summary[propKey].onChange({ target: summary, currentTarget: summary }));
+    expect(calls.some((call) => call.verb === "records.update")).toBe(false);
+    expect(container.querySelector(".mm-summary-ghost")).toBeNull();
+    container.querySelector("#mm-edit-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => calls.some((call) => call.verb === "records.update"));
+    expect(calls.find((call) => call.verb === "records.update").args.profile.summary).toBe("Manual summary");
+  }, 10000);
 
   test("changing the unsaved transcript retires the ghost and disables requests", async () => {
     const { summary, calls, container } = await openSummaryEditor({

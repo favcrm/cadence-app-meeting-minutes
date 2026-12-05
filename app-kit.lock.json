@@ -3,15 +3,18 @@
   "source": {
     "kind": "commit",
     "repo": "favcrm/cadence",
-    "source_sha": "1918854fb264104789b80720369a215ac3f8c580"
+    "source_sha": "7c99811aff5b3592d6552c8c6e9a0ce8b6863ee4"
   },
-  "version": "0.5.0",
+  "version": "0.8.2",
   "files": {
-    "README.md": "1d5eb94c1ce90fb4649d75fd8f8517eb43237635accff33e7c9a95b8cc31a745",
-    "package.json": "5f5d59b94a036f5f72545b1f039611b69edcff9d4e90db6a4f4637dc230f5897",
-    "src/index.mjs": "c860df1f8fccd30e68784dfd41441ba70f409297e8c7eeec133a9bb028e30c71",
-    "src/receiver.mjs": "af8fd20c61c41bbf37729e502e0373d7a1eeef866c1b49937059eb021e3e42fe",
-    "src/refusal.mjs": "353d1e5c1c8c1304661f0ba4235b3b56fb3fad9b8b101101e8855bd0bc2233eb",
-    "types/index.d.ts": "fd5976a8efc41b2363574d25ccdfb08af2bfaa6924089173794b588c7409a426"
+    "README.md": "200ebafa8721e3f36dede7d9b081cb8ca5b98fe32f349731c3f91b68a621c645",
+    "package.json": "e5d1eabe791e6c16e0b786ea80093dddd789f10466c153bfb1f2b7be3bb3f25b",
+    "src/forms.mjs": "42bbabc81c0d5e40badb6e200197b1c7ef1918dd1d300b1773e76ab6fb61b38d",
+    "src/index.mjs": "68ae469a766a9d9f399152612aeed3b21a1b5d8a112f961c2e9c78c965e6fb70",
+    "src/react.mjs": "94d120057411682d35c4126580f855aacaad8745d9e48308e4b353285c5d3e51",
+    "src/receiver.mjs": "1a3d45a967a1695375f771db8baf860ee547f47dbc353c98d918ea2de93b669f",
+    "src/refusal.mjs": "947aa73d521231f4dfcf2e8582f1ed1a6cf48645d4dcd02c2608e9f6ae316edc",
+    "types/index.d.ts": "10f800fb4e11a79408968012a0c9470bd0803fec6a0be1df9e11119fabb16697",
+    "types/react.d.ts": "a52416d3da7132596383aff9135631521234023fd4a60448646718da87fc4a70"
   }
 }

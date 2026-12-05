@@ -4,7 +4,7 @@ Structured meeting notes, decisions, follow-ups, inline live audio recording, mu
 
 ## Architecture & Contracts (`v0.8.0`)
 
-- **Bridge receiver**: `@cadence/app-kit@0.5.0` (`createScreenBridge`) vendored from `favcrm/cadence` (`app-kit/` + `app-kit.lock.json`), accepting `["screen.v2", "screen-records.v1", "screen-locale.v1", "screen-audio.v2"]` and emitting `{ v: 2, op: "leave", unsaved }`.
+- **Bridge receiver**: `@cadence/app-kit@0.8.2` (`createScreenBridge`) vendored from the signed [Cadence `v0.7.0-beta.2` toolchain](https://github.com/favcrm/cadence/releases/tag/v0.7.0-beta.2) (`app-kit/` + `app-kit.lock.json`), accepting `["screen.v2", "screen-records.v1", "screen-locale.v1", "screen-audio.v2"]` and emitting `{ v: 2, op: "leave", unsaved }`. A timed-out summary suggestion leaves manual editing and Save available.
 - **Shared screen components & styling**: `@cadence/screen-ui@1.0.0` (`.cadence-ui/cadence-screen-ui-1.0.0.tgz` + `screen-ui.lock.json`).
 - **Screen assets**: Static framework/client partition (`app/screens/minutes/runtime.js`, `client.js`, `minutes.css`, `screens.json`) declaring `contract: "app-screens/v2"`, `host_contract: "screen-records.v1"`, `may: ["records.call"]`, and sections `All meetings` (`?minutes=all`), `New meeting` (`?minutes=new`), and `Follow-ups` (`?minutes=followups`).
 - **Dedicated full-page views (`CMM-13`)**:

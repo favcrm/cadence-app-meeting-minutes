@@ -42,7 +42,12 @@ export default function SummaryAssist({ scope, record, transcript, value, onChan
   useLayoutEffect(() => {
     let active = true;
     let requestId: string | null = null;
-    const call = <T,>(args: CallArgs["screen.text-assist.v2"]) => channel.bridge.call<T>(scope, "screen.text-assist.v2", args, { keepAliveOnForbidden: true });
+    const call = <T,>(args: CallArgs["screen.text-assist.v2"]) =>
+      channel.bridge.call<T>(scope, "screen.text-assist.v2", args, {
+        keepAliveOnForbidden: true,
+        keepAliveOnTimeout: true,
+        timeoutMs: 7000,
+      });
     const cancel = () => {
       active = false;
       setCompletion("");
@@ -67,7 +72,8 @@ export default function SummaryAssist({ scope, record, transcript, value, onChan
           setCompletion(result.completion.slice(0, Math.max(0, 8000 - value.length)));
         }
       } catch {
-        // Assistance is optional; editing remains available on an older or unavailable host.
+        // Release the optional request without closing the record-edit bridge.
+        if (active) cancel();
       }
     }, 450);
     return () => { window.clearTimeout(timer); cancel(); };
