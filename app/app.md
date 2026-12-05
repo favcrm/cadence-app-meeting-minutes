@@ -20,7 +20,7 @@ listing:
     - Save meeting transcripts, summaries, decisions and follow-ups without silent transcript clipping
     - Keep user-chosen titles intact while naming untitled meetings from the discussion
     - Track open and completed follow-ups across all meetings without inventing owners or dates
-    - Draft minutes from a saved transcript, review supporting lines and request or give approval before saving
+    - Review transcript-backed drafts before approval and save
   screenshots: []
   setup: []
   data:
