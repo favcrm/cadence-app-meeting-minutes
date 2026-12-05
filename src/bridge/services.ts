@@ -17,6 +17,11 @@ export interface CallArgs {
     profile: unknown;
     consent_provenance?: unknown;
   };
+  "minutes.review":
+    | { op: "info"; record_id: string }
+    | { op: "draft"; record_id: string; expected_revision: number; request_id: string; locale: "en" | "zh-HK" }
+    | { op: "submit"; record_id: string; expected_revision: number; request_id: string; draft: unknown }
+    | { op: "decision"; record_id: string; proposal_id: string; decision: "approve" | "decline" };
   "screen.text-assist.v2":
     | { op: "available" }
     | { op: "request"; request_id: string; draft: string; context: { kind: "minutes_record"; record_id: string; revision: number } }
@@ -36,6 +41,7 @@ export const CALL_FIELDS: Record<Exclude<keyof CallArgs, "screen.text-assist.v2"
   "records.show": ["record_id"],
   "records.create": ["record_id", "profile", "consent_provenance"],
   "records.update": ["record_id", "expected_revision", "profile", "consent_provenance"],
+  "minutes.review": ["op", "record_id", "expected_revision", "request_id", "locale", "draft", "proposal_id", "decision"],
   "screen.route.patch": ["section", "view", "record_id", "segment_id", "replace"],
 };
 export const OPERATIONS = [...Object.keys(CALL_FIELDS)];

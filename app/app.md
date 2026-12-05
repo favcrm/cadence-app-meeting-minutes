@@ -1,7 +1,7 @@
 ---
 app: meeting-minutes
 title: Meeting minutes
-version: '0.8.0'
+version: '0.9.0'
 summary: Keep meeting transcripts, summaries, decisions and follow-ups in workspace records, with host audio capture and approved assistant consolidation.
 needs:
   connections: []
@@ -20,7 +20,7 @@ listing:
     - Save meeting transcripts, summaries, decisions and follow-ups without silent transcript clipping
     - Keep user-chosen titles intact while naming untitled meetings from the discussion
     - Track open and completed follow-ups across all meetings without inventing owners or dates
-    - Propose source-backed minutes updates from the workspace assistant with revision history
+    - Review transcript-backed drafts before approval and save
   screenshots: []
   setup: []
   data:
@@ -33,7 +33,7 @@ listing:
 
 # Meeting minutes
 
-This bundle installs `meeting-minutes` (`0.8.0`) with an app-owned screen
+This bundle installs `meeting-minutes` (`0.9.0`) with an app-owned screen
 (`screens/minutes/`, `app-screens/v2`) built on the pinned `@cadence/app-kit`
 bridge and `@cadence/screen-ui` controls, an app-owned `app-storage/v1` schema
 (`app-storage.json` and `storage/001-initial.json`), `app-chat/v1` contexts for
@@ -70,6 +70,13 @@ Native Cadence has no `app-storage` execution runtime and honestly refuses
 `app-storage: [1]` at install time; hosted workspaces with the `app-storage`
 adapter validate migration hashes and serve `records.list`, `records.show`,
 `records.create`, `records.update` and `screen.route.patch`.
+
+When the host advertises `minutes.review`, a saved meeting can generate an
+editable draft from its transcript. Missing owners and dates stay blank.
+Reviewers can inspect the supporting lines and revise or exclude items. A
+member's submission waits for an owner; an owner saves only after approving
+the reviewed draft. If the transcript changes, the draft needs reconfirmation
+against the new revision. Hosts without this operation keep ordinary record access.
 
 ## Workspace assistant and MCP procedure (`app_describe`, `app_skill` and `app_call`)
 

@@ -137,6 +137,8 @@ function mountWithMockHost({
   onTextAssist = null,
   onRecordsList = null,
   initialObservations = [],
+  review = false,
+  onReview = null,
 } = {}) {
   const rows = [...records];
   let currentRoute = { ...route };
@@ -190,6 +192,7 @@ function mountWithMockHost({
         "records.update",
         "screen.route.patch",
         ...(textAssist ? ["screen.text-assist.v2"] : []),
+        ...(review ? ["minutes.review"] : []),
       ],
       route: { ...currentRoute },
       read_observations: observations,
@@ -281,6 +284,12 @@ function mountWithMockHost({
     }
     if (msg?.op !== "call") return;
     calls.push({ verb: msg.verb, args: msg.args });
+    if (msg.verb === "minutes.review") {
+      Promise.resolve(onReview?.(msg.args, rows)).then((reply) => {
+        hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ...reply });
+      });
+      return;
+    }
     if (msg.verb === "screen.text-assist.v2") {
       Promise.resolve(onTextAssist?.(msg.args) ?? null).then((data) => {
         hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: true, data });
@@ -1206,5 +1215,110 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(createCall.args.profile.transcript).toBe(
       "[00:00] Carmen Leung: Upload Harbour City roster.\n[00:45] Alex Wong: Circulate vendor delivery schedule.",
     );
+  });
+});
+
+describe("Record-scoped minutes review", () => {
+  const proposal = {
+    summary: "Synthetic reviewed summary",
+    decisions: [{ id: "dec-1", text: "Use the checklist", source_line: 1 }],
+    followups: [
+      { id: "fup-1", task: "Send welcome template", owner: null, due: null, status: "open", task_line: 1, owner_line: null, due_line: null, reviewer_confirmed: [] },
+      { id: "fup-2", task: "Verify retry window", owner: null, due: null, status: "open", task_line: 1, owner_line: null, due_line: null, reviewer_confirmed: [] },
+    ],
+    removed_followup_ids: [],
+  };
+  const button = (container, text) => [...container.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+  const route = { section: "all", view: "list", record_id: "meeting-review", segment_id: null };
+
+  test("old host never shows or calls review", async () => {
+    const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route });
+    await waitFor(() => button(host.container, "Edit minutes"));
+    expect(button(host.container, "Draft minutes")).toBeUndefined();
+    expect(host.calls.some((c) => c.verb === "minutes.review")).toBe(false);
+  });
+
+  test("member edits and excludes locally, rebases only after conflict confirmation, and sees pending receipt", async () => {
+    let submits = 0;
+    let pendingDraft = null;
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args, rows) => {
+        if (args.op === "info") return { ok: true, data: { can_approve: false, pending: pendingDraft ? { id: "proposal-1", revision: 2, draft: pendingDraft } : null } };
+        if (args.op === "draft") return { ok: true, data: { revision: 1, draft: structuredClone(proposal) } };
+        if (args.op === "submit" && ++submits === 1) {
+          rows[0] = makeRecord("meeting-review", { revision: 2, profile: { transcript: "[02:10] A revised synthetic line." } });
+          return { ok: false, refusal: { code: "conflict", text: "Revision changed" } };
+        }
+        pendingDraft = structuredClone(args.draft);
+        return { ok: true, data: { state: "pending", proposal_id: "proposal-1" } };
+      },
+    });
+    await waitFor(() => button(host.container, "Draft minutes"));
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => button(host.container, "Request approval"));
+    const owner = [...host.container.querySelectorAll(".mm-review-field label")].find((el) => el.textContent.startsWith("Owner")).querySelector("input");
+    flushSync(() => setReactValue(owner, "Taylor"));
+    const followup = [...host.container.querySelectorAll(".mm-review-item")].find((el) => [...el.querySelectorAll("input")].some((input) => input.value === "Verify retry window"));
+    button(followup, "Exclude").click();
+    await waitFor(() => host.container.textContent.includes("Explicitly removed follow-ups"));
+    button(host.container, "Request approval").click();
+    await waitFor(() => host.container.textContent.includes("Previous source"));
+    expect(host.container.textContent).toContain("A revised synthetic line.");
+    expect([...host.container.querySelectorAll("input")].some((input) => input.value === "Taylor")).toBe(true);
+    const checkbox = host.container.querySelector('.mm-review-conflict input[type=\"checkbox\"]');
+    checkbox.click();
+    await waitFor(() => !button(host.container, "Use current revision").disabled);
+    button(host.container, "Use current revision").click();
+    await waitFor(() => !host.container.textContent.includes("Previous source"));
+    button(host.container, "Request approval").click();
+    await waitFor(() => host.container.textContent.includes("Pending owner approval"));
+    const sent = host.calls.filter((c) => c.args.op === "submit").at(-1).args;
+    expect(sent.expected_revision).toBe(2);
+    expect(sent.draft.followups[0].owner).toBe("Taylor");
+    expect(sent.draft.followups[0].reviewer_confirmed).toContain("owner");
+    expect(sent.draft.removed_followup_ids).toEqual(["fup-2"]);
+    expect(host.calls.some((c) => c.verb === "records.update")).toBe(false);
+  });
+
+  test("owner approves exact pending proposal only after applied receipt", async () => {
+    const record = makeRecord("meeting-review");
+    let finish;
+    const host = mountWithMockHost({
+      records: [record], route, review: true,
+      onReview: (args) => args.op === "info"
+        ? { ok: true, data: { can_approve: true, pending: { id: "proposal-1", revision: 1, draft: structuredClone(proposal) } } }
+        : new Promise((resolve) => { finish = () => resolve({ ok: true, data: { state: "applied", record: makeRecord("meeting-review", { revision: 2, profile: { summary: proposal.summary } }) } }); }),
+    });
+    await waitFor(() => button(host.container, "Approve & save"));
+    expect(host.container.textContent).toContain("Synthetic reviewed summary");
+    button(host.container, "Approve & save").click();
+    await waitFor(() => finish);
+    expect(host.container.textContent).not.toContain("Minutes approved and saved.");
+    finish();
+    await waitFor(() => host.container.textContent.includes("Minutes approved and saved."));
+    expect(host.calls.find((c) => c.args.op === "decision").args).toEqual({ op: "decision", record_id: "meeting-review", proposal_id: "proposal-1", decision: "approve" });
+  });
+
+  test("a stale pending proposal cannot be approved using the current transcript as historical evidence", async () => {
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review", { revision: 2, profile: { transcript: "New source only." } })], route, review: true,
+      onReview: () => ({ ok: true, data: { can_approve: true, pending: { id: "proposal-1", revision: 1, draft: structuredClone(proposal) } } }),
+    });
+    await waitFor(() => button(host.container, "Approve & save"));
+    expect(button(host.container, "Approve & save").disabled).toBe(true);
+    expect(host.container.textContent).toContain("Current source");
+    expect(host.container.textContent).toContain("New source only.");
+    expect(host.container.querySelector(".mm-review-evidence")).toBeNull();
+  });
+
+  test("malformed authority response fails closed", async () => {
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: () => ({ ok: true, data: { can_approve: "true", pending: null } }),
+    });
+    await waitFor(() => host.container.textContent.includes("Invalid minutes review receipt"));
+    expect(button(host.container, "Draft minutes")).toBeUndefined();
+    expect(button(host.container, "Approve & save")).toBeUndefined();
   });
 });

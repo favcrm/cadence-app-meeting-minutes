@@ -73,8 +73,8 @@ export function operationInventory() {
     service.indexOf("export const OPERATIONS"),
   );
   const operations = [...table.matchAll(/"([a-z][a-z.-]+)":/g)].map((m) => m[1]);
-  if (operations.length !== 5 || new Set(operations).size !== operations.length) {
-    throw new Error("Closed operation inventory must contain 5 distinct operations");
+  if (operations.length !== 6 || new Set(operations).size !== operations.length) {
+    throw new Error("Closed operation inventory must contain 6 distinct operations");
   }
   return operations;
 }

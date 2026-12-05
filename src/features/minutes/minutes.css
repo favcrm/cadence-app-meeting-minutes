@@ -1564,3 +1564,24 @@ html[data-cadence-kit] body {
   display: flex;
   align-items: center;
 }
+
+.mm-review {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 1rem;
+  padding: 1rem;
+}
+
+.mm-review h2, .mm-review h3, .mm-review p { margin: 0; }
+.mm-review-label, .mm-review-item label { display: grid; gap: 0.25rem; }
+.mm-review-item { display: grid; gap: 0.5rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.mm-review-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 1fr); gap: 0.75rem; align-items: start; }
+.mm-review-evidence { min-width: 0; overflow-wrap: anywhere; }
+.mm-review-evidence summary { cursor: pointer; }
+.mm-review-evidence blockquote { margin: 0.5rem 0; white-space: pre-wrap; }
+.mm-review-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.mm-review-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.mm-review-compare pre, .mm-review-transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
+@media (max-width: 640px) {
+  .mm-review-field, .mm-review-compare { grid-template-columns: minmax(0, 1fr); }
+}
