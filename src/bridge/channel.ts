@@ -7,7 +7,7 @@ import {
   type ScreenBridgeRuntimeOverrides,
 } from "@cadence/app-kit";
 import { useSyncExternalStore } from "react";
-import { CALL_FIELDS, OPERATIONS, SCREEN_SERVICE_ARGS_BYTES, type CallArgs } from "./services";
+import { CALL_FIELDS, OPERATIONS, type CallArgs } from "./services";
 import type { DisplayScope } from "./scope";
 
 export type MinutesSection = "all" | "new" | "followups";
@@ -29,7 +29,7 @@ function createMinutesBridge(): ScreenBridge<MinutesSection, MinutesView, ApiErr
     locale: true,
     audio: "v2",
     calls: { ...CALL_FIELDS, "screen.text-assist.v2": ["op", "request_id", "draft", "context"] },
-    argBytes: SCREEN_SERVICE_ARGS_BYTES,
+    argBytes: { "minutes.review": 48 * 1024 },
     writeVerbs: ["records.create", "records.update"],
     route: {
       sections: ["all", "new", "followups"],

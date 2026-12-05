@@ -211,6 +211,7 @@ function MinutesScreenInner() {
           initialRecord={records.find((r) => r.id === activeRecordId) ?? null}
           returnSection={returnSection}
           canUpdate={canUpdate}
+          canReview={admitted("minutes.review", snapshot.actions)}
           onBack={() => navigateSection(returnSection)}
           onRecordUpdated={(updated) => {
             setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
