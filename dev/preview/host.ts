@@ -132,6 +132,7 @@ function currentActions(): string[] {
         "records.show",
         "records.create",
         "records.update",
+        "minutes.review",
         "screen.route.patch",
       ]
     : ["records.list", "records.show", "screen.route.patch"];
@@ -423,6 +424,40 @@ function handleCall(id: string, verb: string, args: Record<string, unknown>): vo
   if (access !== "owner") {
     replyErr("forbidden", "This workspace view is read-only.");
     return;
+  }
+
+  if (verb === "minutes.review") {
+    const record = rows.find((row) => row.id === args.record_id);
+    if (!record) return replyErr("not_found", "Meeting not found.");
+    if (args.op === "info") return replyOk({ can_approve: true, pending: null });
+    if (record.revision !== args.expected_revision) return replyErr("conflict", "The transcript changed.");
+    if (args.op === "draft") {
+      const first = record.profile.transcript.split(/\r\n?|\n/).findIndex((line) => line.trim() !== "") + 1;
+      return replyOk({
+        revision: record.revision,
+        draft: {
+          summary: record.profile.summary,
+          decisions: record.profile.decisions.map(({ id, text }) => ({ id, text, source_line: first || null })),
+          followups: record.profile.followups.map((item) => ({
+            ...item, owner: null, due: null, task_line: first || null,
+            owner_line: null, due_line: null, reviewer_confirmed: [],
+          })),
+          removed_followup_ids: [],
+        },
+      });
+    }
+    if (args.op === "submit") {
+      const result = args.draft as Pick<MeetingProfile, "summary" | "decisions" | "followups">;
+      record.profile = {
+        ...record.profile, summary: result.summary, status: "reviewed",
+        decisions: result.decisions.map(({ id, text }) => ({ id, text, quote: null, timestamp: null })),
+        followups: result.followups.map(({ id, task, owner, due, status }) => ({ id, task, owner, due, status })),
+      };
+      record.revision++;
+      record.digest = syntheticDigest(++digestSeq);
+      return replyOk({ state: "applied", record: toWireRecord(record, true) });
+    }
+    return replyErr("invalid_argument", "Unsupported synthetic review action.");
   }
 
   if (verb === "records.create") {

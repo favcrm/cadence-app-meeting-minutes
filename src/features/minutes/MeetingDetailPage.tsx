@@ -21,6 +21,7 @@ import {
 } from "./liveTranscript";
 import { MeetingStatusChip, TitleOriginBadge } from "./MeetingBadges";
 import MeetingEditForm from "./MeetingEditForm";
+import MinutesReview from "./MinutesReview";
 import {
   formatDuration,
   formatHeldAt,
@@ -65,6 +66,7 @@ export default function MeetingDetailPage({
   initialRecord,
   returnSection,
   canUpdate,
+  canReview,
   onBack,
   onRecordUpdated,
 }: {
@@ -73,6 +75,7 @@ export default function MeetingDetailPage({
   initialRecord: MeetingRecord | null;
   returnSection: "all" | "followups";
   canUpdate: boolean;
+  canReview: boolean;
   onBack: () => void;
   onRecordUpdated: (updated: MeetingRecord) => void;
 }) {
@@ -84,6 +87,7 @@ export default function MeetingDetailPage({
   const [activeTab, setActiveTab] = useState<DetailTab>("summary");
   const [editing, setEditing] = useState<boolean>(false);
   const [editPending, setEditPending] = useState<boolean>(false);
+  const [reviewDirty, setReviewDirty] = useState(false);
 
   const [renaming, setRenaming] = useState<boolean>(false);
   const [renameDraft, setRenameDraft] = useState<string>("");
@@ -212,7 +216,7 @@ export default function MeetingDetailPage({
   };
 
   const toggleFollowup = async (followupId: string) => {
-    if (!record || !canUpdate || togglingId) return;
+    if (!record || !canUpdate || togglingId || reviewDirty) return;
     setTogglingId(followupId);
     setActionError(null);
     const nextFollowups = record.profile.followups.map((item) =>
@@ -395,7 +399,7 @@ export default function MeetingDetailPage({
                       size="sm"
                       variant="secondary"
                       loading={togglingId === item.id}
-                      disabled={togglingId !== null && togglingId !== item.id}
+                      disabled={reviewDirty || (togglingId !== null && togglingId !== item.id)}
                       onClick={() => void toggleFollowup(item.id)}
                     >
                       {done ? t("reopenTask") : t("markDone")}
@@ -420,7 +424,9 @@ export default function MeetingDetailPage({
           type="button"
           className="mm-back-link"
           disabled={editPending}
-          onClick={onBack}
+          onClick={() => {
+            if (!reviewDirty || window.confirm(t("reviewLeaveConfirm"))) onBack();
+          }}
         >
           <span aria-hidden="true">←</span>
           <span>{backLabel}</span>
@@ -487,11 +493,11 @@ export default function MeetingDetailPage({
                 ) : (
                   <>
                     {!renaming ? (
-                      <Button variant="secondary" onClick={startRename}>
+                      <Button variant="secondary" disabled={reviewDirty} onClick={startRename}>
                         {t("renameAction")}
                       </Button>
                     ) : null}
-                    <Button variant="primary" onClick={() => setEditing(true)}>
+                    <Button variant="primary" disabled={reviewDirty} onClick={() => setEditing(true)}>
                       {t("editAction")}
                     </Button>
                   </>
@@ -501,6 +507,13 @@ export default function MeetingDetailPage({
               <Notice state="read-only">{t("readOnlyNotice")}</Notice>
             )}
           </header>
+
+          {canReview && !editing && !renaming && !loading ? (
+            <MinutesReview key={`${record.id}:${scope.digest}`} scope={scope} record={record} onDirtyChange={setReviewDirty} onApplied={(updated) => {
+              setRecord(updated);
+              onRecordUpdated(updated);
+            }} />
+          ) : null}
 
           {renaming && !editing ? (
             <form className="card mm-rename-box" onSubmit={(e) => void submitRename(e)} noValidate>
