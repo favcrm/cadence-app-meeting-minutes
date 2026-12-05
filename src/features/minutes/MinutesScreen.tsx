@@ -59,11 +59,7 @@ function MinutesScreenInner() {
     ? `${snapshot.scope.installId}:${snapshot.digest}:${snapshot.contextId}`
     : "";
   const listSection = snapshot?.route.section === "followups" ? "followups" : "all";
-  const firstPageObservation = currentCursor === null && committedQuery === ""
-    ? snapshot?.observations.find(
-        (o) => o.operation === "records.list" && !o.args.query && !o.args.cursor,
-      )?.data
-    : undefined;
+  const previousScopeKey = useRef("");
   const listGeneration = useRef(0);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -108,11 +104,20 @@ function MinutesScreenInner() {
   }, [searchInput, committedQuery]);
 
   useEffect(() => {
+    const enteringScope = previousScopeKey.current !== scopeKey;
+    previousScopeKey.current = scopeKey;
     if (!scopeKey) return;
     const invalidate = () => { listGeneration.current += 1; };
-    if (firstPageObservation !== undefined) {
+    // Host pushes can repeat an old, unversioned observation. Use it only to
+    // seed a new scope; section, search and page changes need a live read.
+    const initialObservation = enteringScope && currentCursor === null && committedQuery === ""
+      ? snapshotRef.current?.observations.find(
+          (o) => o.operation === "records.list" && !o.args.query && !o.args.cursor,
+        )
+      : undefined;
+    if (initialObservation) {
       try {
-        const parsed = parseMeetingListResponse(firstPageObservation);
+        const parsed = parseMeetingListResponse(initialObservation.data);
         setRecords(parsed.records);
         setTotal(parsed.total);
         setNextCursor(parsed.nextCursor);
@@ -125,7 +130,7 @@ function MinutesScreenInner() {
     }
     void loadMeetings(currentCursor, committedQuery);
     return invalidate;
-  }, [committedQuery, currentCursor, firstPageObservation, listSection, loadMeetings, scopeKey]);
+  }, [committedQuery, currentCursor, listSection, loadMeetings, scopeKey]);
 
   useEffect(() => {
     return onWrite(() => {

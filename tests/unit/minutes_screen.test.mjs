@@ -136,6 +136,7 @@ function mountWithMockHost({
   textAssist = false,
   onTextAssist = null,
   onRecordsList = null,
+  initialObservations = [],
 } = {}) {
   const rows = [...records];
   let currentRoute = { ...route };
@@ -163,7 +164,7 @@ function mountWithMockHost({
     hostPort.postMessage({ v: 2, op: "audio-session-event", state: next });
   };
 
-  const pushCurrent = (nextRoute = currentRoute, observations = []) => {
+  const pushCurrent = (nextRoute = currentRoute, observations = initialObservations) => {
     currentRoute = nextRoute;
     hostPort.postMessage({
       v: 2,
@@ -401,8 +402,9 @@ describe("Meeting list freshness", () => {
     });
   }
 
-  test("refreshes Follow-ups on same-scope navigation without fetching on an unrelated push", async () => {
-    const { container, calls, rows, pushCurrent } = mountWithMockHost({ records: [makeRecord("initial")] });
+  test("refreshes Follow-ups on same-scope navigation even if the host sends a stale cached first page", async () => {
+    const initial = makeRecord("initial");
+    const { container, calls, rows, pushCurrent } = mountWithMockHost({ records: [initial] });
     await waitFor(() => container.querySelector('[data-record-id="initial"]'));
     const listCallCount = () => calls.filter((call) => call.verb === "records.list").length;
     await flushHostMessages(() => pushCurrent());
@@ -411,21 +413,30 @@ describe("Meeting list freshness", () => {
       revision: 2,
       profile: { followups: [{ id: "external", task: "Changed by another editor", owner: null, due: null, status: "open" }] },
     });
-    pushCurrent({ section: "followups", view: "list", record_id: null, segment_id: null });
+    const followups = { section: "followups", view: "list", record_id: null, segment_id: null };
+    const stale = [{
+      operation: "records.list",
+      args: { limit: 25 },
+      data: { records: [initial], total: 1, truncated: false, next_cursor: null },
+    }];
+    pushCurrent(followups, stale);
     await waitFor(() => container.textContent.includes("Changed by another editor"));
+    expect(listCallCount()).toBe(2);
+    await flushHostMessages(() => pushCurrent(followups, stale));
+    expect(container.textContent).toContain("Changed by another editor");
     expect(listCallCount()).toBe(2);
   });
 
-  test("applies a pushed matching first-page projection without another list call", async () => {
-    const { container, calls, pushCurrent } = mountWithMockHost({ records: [makeRecord("initial")] });
-    await waitFor(() => container.querySelector('[data-record-id="initial"]'));
-    pushCurrent(undefined, [{
-      operation: "records.list",
-      args: { limit: 25 },
-      data: { records: [makeRecord("projection")], total: 1, truncated: false, next_cursor: null },
-    }]);
+  test("uses the initial first-page projection without another list call", async () => {
+    const { container, calls } = mountWithMockHost({
+      initialObservations: [{
+        operation: "records.list",
+        args: { limit: 25 },
+        data: { records: [makeRecord("projection")], total: 1, truncated: false, next_cursor: null },
+      }],
+    });
     await waitFor(() => container.querySelector('[data-record-id="projection"]'));
-    expect(calls.filter((call) => call.verb === "records.list")).toHaveLength(1);
+    expect(calls.filter((call) => call.verb === "records.list")).toHaveLength(0);
   });
 });
 
