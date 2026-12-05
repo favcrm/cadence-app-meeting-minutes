@@ -790,6 +790,46 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     ]);
   });
 
+  test("counts and preserves the full over-budget transcript on create and edit", async () => {
+    const { container, calls } = mountWithMockHost({
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+    });
+    const original = "會".repeat(96_000);
+    const complete = `${original}\n[29:57] 唔好發送。`;
+    const short = "[00:00] 唔好發送個 draft。\n[00:10] QA 簽核後再 send。";
+
+    async function refuseOversizeThenSave(form, verb) {
+      const transcript = form.querySelector("textarea.mm-mono-textarea");
+      setReactValue(transcript, original);
+      const meter = () => form.querySelector(".mm-wire-meter")?.textContent ?? "";
+      await waitFor(() => meter().includes("288"));
+      const before = meter();
+      setReactValue(transcript, complete);
+      await waitFor(() => transcript.value === complete);
+      expect(meter()).not.toBe(before);
+
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await waitFor(() => form.textContent.includes("Nothing was saved"));
+      expect(transcript.value).toBe(complete);
+      expect(calls.filter((call) => call.verb === verb)).toEqual([]);
+
+      setReactValue(transcript, short);
+      await waitFor(() => transcript.value === short && !meter());
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await waitFor(() => calls.some((call) => call.verb === verb));
+      expect(calls.find((call) => call.verb === verb).args.profile.transcript).toBe(short);
+    }
+
+    await waitFor(() => container.querySelector("#mm-create-form") !== null);
+    await refuseOversizeThenSave(container.querySelector("#mm-create-form"), "records.create");
+    const editButton = () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent.trim() === "Edit minutes");
+    await waitFor(editButton);
+    editButton().click();
+    await waitFor(() => container.querySelector("#mm-edit-form") !== null);
+    await refuseOversizeThenSave(container.querySelector("#mm-edit-form"), "records.update");
+  });
+
   test("renders Follow-ups section with Unassigned/No due date honesty and navigates back to Follow-ups from detail page", async () => {
     const r1 = makeRecord("mtg-1");
     const { container } = mountWithMockHost({
@@ -918,6 +958,76 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
 
     await waitFor(() => container.querySelector(".mm-detail-page") !== null);
   });
+
+  for (const mode of ["record", "upload"]) {
+    test(`incomplete ${mode} transcript cannot save until the missing segment is recovered`, async () => {
+      const { container, calls, audioCommands } = mountWithMockHost({
+        route: { section: "new", view: "list", record_id: null, segment_id: null },
+        audioCapture: true,
+        onAudioSession({ action }, { emitAudio }) {
+          const recovered = action === "retry";
+          const recording = action === "start";
+          const snap = makeAudioSnapshot({
+            mode,
+            phase: recording ? "recording" : "ready",
+            held_at: "2026-11-18T03:15:00Z",
+            elapsed_seconds: recording ? 10 : 12,
+            segments_total: recording ? 1 : 2,
+            segments_done: recovered ? 2 : 1,
+            segments_failed: recording || recovered ? 0 : 1,
+            transcript: recovered
+              ? "Send the draft.\nOnly after QA signs off."
+              : "Send the draft.",
+          });
+          emitAudio(snap);
+          return { ok: true, data: snap };
+        },
+      });
+
+      if (mode === "record") {
+        await waitFor(() => container.querySelector("#mm-btn-start-recording"));
+        container.querySelector("#mm-btn-start-recording").click();
+        await waitFor(() => container.querySelector("#mm-btn-stop-review"));
+        container.querySelector("#mm-btn-stop-review").click();
+      } else {
+        await waitFor(() => container.querySelector("#mm-tab-mode-upload"));
+        container.querySelector("#mm-tab-mode-upload").click();
+        await waitFor(() => container.querySelector("#mm-audio-file-input"));
+        const input = container.querySelector("#mm-audio-file-input");
+        const props = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+        await input[props].onChange({ target: { files: [new File(["audio"], "fixture.wav")] } });
+      }
+
+      const retry = () => container.querySelector("#mm-btn-retry-segments");
+      const save = () => container.querySelector("#mm-btn-save-minutes");
+      await waitFor(() => retry() && !retry().disabled && save());
+      expect(container.textContent).toContain("Transcript incomplete");
+      expect(container.textContent).toContain("Send the draft.");
+      expect(save().disabled).toBe(true);
+      expect(container.textContent).toContain("Retry the failed segments before saving.");
+      const form = container.querySelector("#mm-create-form");
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      if (mode === "upload") {
+        expect(container.querySelector("#mm-btn-choose-audio-file").disabled).toBe(true);
+        const dropzone = container.querySelector(".mm-upload-dropzone");
+        const props = Object.keys(dropzone).find((key) => key.startsWith("__reactProps$"));
+        dropzone[props].onDrop({
+          preventDefault() {},
+          dataTransfer: { files: [new File(["replacement"], "replacement.wav")] },
+        });
+        expect(audioCommands.filter((command) => command.action === "upload")).toHaveLength(1);
+      }
+
+      retry().click();
+      await waitFor(() => save() && !save().disabled && !retry());
+      expect(calls.some((call) => call.verb === "records.create")).toBe(false);
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await waitFor(() => calls.some((call) => call.verb === "records.create"));
+      const saved = calls.find((call) => call.verb === "records.create").args.profile.transcript;
+      expect(saved).toContain("Send the draft.");
+      expect(saved).toContain("Only after QA signs off.");
+    });
+  }
 
   test("uploads multi-format audio file via screen-audio.v2 with structured 45s timestamps and preserves file.lastModified as held_at", async () => {
     const { container, calls, audioCommands } = mountWithMockHost({
