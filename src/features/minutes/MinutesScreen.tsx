@@ -58,6 +58,13 @@ function MinutesScreenInner() {
   const scopeKey = snapshot
     ? `${snapshot.scope.installId}:${snapshot.digest}:${snapshot.contextId}`
     : "";
+  const listSection = snapshot?.route.section === "followups" ? "followups" : "all";
+  const firstPageObservation = currentCursor === null && committedQuery === ""
+    ? snapshot?.observations.find(
+        (o) => o.operation === "records.list" && !o.args.query && !o.args.cursor,
+      )?.data
+    : undefined;
+  const listGeneration = useRef(0);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
 
@@ -65,6 +72,7 @@ function MinutesScreenInner() {
     async (cursor: string | null, query: string) => {
       const current = snapshotRef.current;
       if (!current) return;
+      const generation = ++listGeneration.current;
       setLoading(true);
       setListError(null);
       try {
@@ -74,14 +82,16 @@ function MinutesScreenInner() {
           ...(cursor ? { cursor } : {}),
           ...(trimmed ? { query: trimmed } : {}),
         });
+        if (generation !== listGeneration.current) return;
         const parsed = parseMeetingListResponse(raw);
         setRecords(parsed.records);
         setTotal(parsed.total);
         setNextCursor(parsed.nextCursor);
       } catch (err) {
+        if (generation !== listGeneration.current) return;
         setListError(err instanceof Error ? err.message : "Failed to read meetings");
       } finally {
-        setLoading(false);
+        if (generation === listGeneration.current) setLoading(false);
       }
     },
     [scopeKey],
@@ -98,28 +108,24 @@ function MinutesScreenInner() {
   }, [searchInput, committedQuery]);
 
   useEffect(() => {
-    const current = snapshotRef.current;
-    if (!current || !scopeKey) return;
-    if (currentCursor === null && committedQuery === "") {
-      const obs = current.observations.find(
-        (o) => o.operation === "records.list" && !o.args.query && !o.args.cursor,
-      );
-      if (obs) {
-        try {
-          const parsed = parseMeetingListResponse(obs.data);
-          setRecords(parsed.records);
-          setTotal(parsed.total);
-          setNextCursor(parsed.nextCursor);
-          setLoading(false);
-          setListError(null);
-          return;
-        } catch {
-          // Fall through to live records.list call
-        }
+    if (!scopeKey) return;
+    const invalidate = () => { listGeneration.current += 1; };
+    if (firstPageObservation !== undefined) {
+      try {
+        const parsed = parseMeetingListResponse(firstPageObservation);
+        setRecords(parsed.records);
+        setTotal(parsed.total);
+        setNextCursor(parsed.nextCursor);
+        setLoading(false);
+        setListError(null);
+        return invalidate;
+      } catch {
+        // Fall through to live records.list call.
       }
     }
     void loadMeetings(currentCursor, committedQuery);
-  }, [committedQuery, currentCursor, loadMeetings, scopeKey]);
+    return invalidate;
+  }, [committedQuery, currentCursor, firstPageObservation, listSection, loadMeetings, scopeKey]);
 
   useEffect(() => {
     return onWrite(() => {

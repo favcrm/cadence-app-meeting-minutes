@@ -4,7 +4,7 @@ import React from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { channel } from "../../src/bridge/channel.ts";
-import { resetScopeForTests } from "../../src/bridge/scope.ts";
+import { getScope, resetScopeForTests } from "../../src/bridge/scope.ts";
 import {
   createInitialTrackerState,
   formatClock,
@@ -135,6 +135,7 @@ function mountWithMockHost({
   onAudioSession = null,
   textAssist = false,
   onTextAssist = null,
+  onRecordsList = null,
 } = {}) {
   const rows = [...records];
   let currentRoute = { ...route };
@@ -162,7 +163,8 @@ function mountWithMockHost({
     hostPort.postMessage({ v: 2, op: "audio-session-event", state: next });
   };
 
-  const pushCurrent = () => {
+  const pushCurrent = (nextRoute = currentRoute, observations = []) => {
+    currentRoute = nextRoute;
     hostPort.postMessage({
       v: 2,
       op: "screen",
@@ -189,7 +191,7 @@ function mountWithMockHost({
         ...(textAssist ? ["screen.text-assist.v2"] : []),
       ],
       route: { ...currentRoute },
-      read_observations: [],
+      read_observations: observations,
     });
   };
 
@@ -285,13 +287,10 @@ function mountWithMockHost({
       return;
     }
     if (msg.verb === "records.list") {
-      hostPort.postMessage({
-        v: 2,
-        op: "reply",
-        id: msg.id,
-        ok: true,
-        data: { records: rows, total: rows.length, truncated: false, next_cursor: null },
-      });
+      const reply = (outcome) => hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ...outcome });
+      if (!onRecordsList?.(msg.args, reply)) {
+        reply({ ok: true, data: { records: rows, total: rows.length, truncated: false, next_cursor: null } });
+      }
     } else if (msg.verb === "records.show") {
       const found = rows.find((r) => r.id === msg.args.record_id);
       if (!found) {
@@ -343,8 +342,92 @@ function mountWithMockHost({
   mountedRoot = createRoot(mountedEl);
   mountedRoot.render(React.createElement(MinutesScreen));
 
-  return { container: mountedEl, calls, audioCommands, emitAudio, rows };
+  return { container: mountedEl, calls, audioCommands, emitAudio, rows, pushCurrent };
 }
+
+async function flushHostMessages(send) {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await React.act(async () => {
+      send();
+      // A reply on the same port arrives after the injected replies and PUSHes.
+      await channel.call(getScope().scope, "records.show", { record_id: "initial" });
+    });
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+}
+
+describe("Meeting list freshness", () => {
+  for (const staleKind of ["success", "refusal"]) {
+    test(`ignores a superseded search ${staleKind} without replacing the latest cursor`, async () => {
+      const pending = new Map();
+      const { container, calls } = mountWithMockHost({
+        records: [makeRecord("initial")],
+        onRecordsList(args, reply) {
+          if (!args.query || args.cursor) return false;
+          pending.set(args.query, reply);
+          return true;
+        },
+      });
+      await waitFor(() => container.querySelector('[data-record-id="initial"]'));
+      const search = container.querySelector('input[type="search"]');
+      setReactValue(search, "Alpha");
+      await waitFor(() => pending.has("Alpha"));
+      setReactValue(search, "Beta");
+      await waitFor(() => pending.has("Beta"));
+      const page = (id, cursor) => ({
+        ok: true,
+        data: { records: [makeRecord(id)], total: 2, truncated: true, next_cursor: cursor },
+      });
+      pending.get("Beta")(page("beta", "beta-next"));
+      await waitFor(() => container.querySelector('[data-record-id="beta"]'));
+      await flushHostMessages(() => pending.get("Alpha")(
+        staleKind === "success"
+          ? page("alpha", "alpha-next")
+          : { ok: false, refusal: { code: "invalid_argument", text: "Old search rejected" } },
+      ));
+      expect(container.querySelector('[data-record-id="beta"]')).not.toBeNull();
+      expect(container.querySelector('[data-record-id="alpha"]')).toBeNull();
+      expect(container.textContent).not.toContain("Old search rejected");
+      const next = container.querySelector(".mm-pager button:last-child");
+      next.click();
+      await waitFor(() => calls.some((call) => call.verb === "records.list" && call.args.cursor));
+      expect(calls.find((call) => call.verb === "records.list" && call.args.cursor).args).toMatchObject({
+        query: "Beta",
+        cursor: "beta-next",
+      });
+    });
+  }
+
+  test("refreshes Follow-ups on same-scope navigation without fetching on an unrelated push", async () => {
+    const { container, calls, rows, pushCurrent } = mountWithMockHost({ records: [makeRecord("initial")] });
+    await waitFor(() => container.querySelector('[data-record-id="initial"]'));
+    const listCallCount = () => calls.filter((call) => call.verb === "records.list").length;
+    await flushHostMessages(() => pushCurrent());
+    expect(listCallCount()).toBe(1);
+    rows[0] = makeRecord("initial", {
+      revision: 2,
+      profile: { followups: [{ id: "external", task: "Changed by another editor", owner: null, due: null, status: "open" }] },
+    });
+    pushCurrent({ section: "followups", view: "list", record_id: null, segment_id: null });
+    await waitFor(() => container.textContent.includes("Changed by another editor"));
+    expect(listCallCount()).toBe(2);
+  });
+
+  test("applies a pushed matching first-page projection without another list call", async () => {
+    const { container, calls, pushCurrent } = mountWithMockHost({ records: [makeRecord("initial")] });
+    await waitFor(() => container.querySelector('[data-record-id="initial"]'));
+    pushCurrent(undefined, [{
+      operation: "records.list",
+      args: { limit: 25 },
+      data: { records: [makeRecord("projection")], total: 1, truncated: false, next_cursor: null },
+    }]);
+    await waitFor(() => container.querySelector('[data-record-id="projection"]'));
+    expect(calls.filter((call) => call.verb === "records.list")).toHaveLength(1);
+  });
+});
 
 async function openSummaryEditor(options = {}) {
   const record = options.record ?? makeRecord("meeting-assist", { profile: { summary: "", transcript: "會議記錄".repeat(4000) } });
