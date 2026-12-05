@@ -14,6 +14,7 @@
  * Wire shapes follow `ui/src/features/workspace-apps/screen/screenProtocol.ts`.
  */
 import { ScreenBridgeError, ScreenClosedError, ScreenRefusalError, ScreenTimeoutError, readRefusal } from "./refusal.mjs";
+import { installSandboxFormActions } from "./forms.mjs";
 
 export const MAX_STATE_BYTES = 32 * 1024;
 /** The encoded allowance for a 96 KiB image (base64 + prefix), matching
@@ -30,6 +31,10 @@ export const SCREEN_AUDIO_V2 = "screen-audio.v2";
 export const HOST_DRAWER_VERBS = Object.freeze(["screen.drawer.open", "screen.drawer.close", "screen.drawer.context"]);
 export const ROUTABLE_ID = /^[a-z0-9_-]{1,64}$/;
 export const ROUTE_RECORD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** CAD-2555 — a declared view's route params: at most 6, `[a-z_]{1,24}` names, plain-text values of 1-200 characters. */
+const ROUTE_PARAMS_MAX = 6;
+const ROUTE_PARAM_NAME = /^[a-z_]{1,24}$/;
+const ROUTE_PARAM_VALUE = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,200}$/;
 
 const BOOT_ID = "cadence-screen-boot";
 const BOOT_KEYS = ["bridge_nonce", "generation", "parent_origin", "tag"];
@@ -304,6 +309,7 @@ function inert(reason) {
     ownLeaveState: () => null,
     presentation: () => "outlet",
     surfaceRole: () => "primary",
+    readOnly: () => false,
     surface: () => undefined,
     openDrawer: refuse,
     closeDrawer: refuse,
@@ -333,14 +339,14 @@ export function createScreenReceiver(options = {}) {
   if (expectedTag !== undefined && (typeof expectedTag !== "string" || !TAG.test(expectedTag))) {
     throw new TypeError("tag must be 1-32 lowercase letters, digits or dashes, not leading with a dash");
   }
-  const ACCEPTED = new Set(["screen.v1", "screen.v2", "screen-actions.v1", "screen-media.v1", "screen-presentation.v1", "screen-surfaces.v1", "screen-records.v1", "screen-locale.v1", SCREEN_AUDIO_V1, SCREEN_AUDIO_V2]);
+  const ACCEPTED = new Set(["screen.v1", "screen.v2", "screen-actions.v1", "screen-media.v1", "screen-presentation.v1", "screen-surfaces.v1", "screen-canvas.v1", "screen-route-params.v1", "screen-records.v1", "screen-locale.v1", SCREEN_AUDIO_V1, SCREEN_AUDIO_V2]);
   if (
     !Array.isArray(accepts) ||
     accepts.length === 0 ||
     accepts.some((value) => !ACCEPTED.has(value)) ||
     !accepts.some((value) => value === "screen.v1" || value === "screen.v2")
   ) {
-    throw new TypeError("accepts must name screen.v1 or screen.v2, optionally screen-actions.v1, screen-media.v1, screen-presentation.v1, screen-surfaces.v1, screen-records.v1, screen-locale.v1, screen-audio.v1 or screen-audio.v2");
+    throw new TypeError("accepts must name screen.v1 or screen.v2, optionally screen-actions.v1, screen-media.v1, screen-presentation.v1, screen-surfaces.v1, screen-canvas.v1, screen-route-params.v1, screen-records.v1, screen-locale.v1, screen-audio.v1 or screen-audio.v2");
   }
   if (accepts.includes(SCREEN_AUDIO_V1) && accepts.includes(SCREEN_AUDIO_V2)) {
     throw new TypeError("accepts cannot combine screen-audio.v1 and screen-audio.v2");
@@ -364,9 +370,20 @@ export function createScreenReceiver(options = {}) {
   if (surfacesAccepted && !accepts.includes("screen.v2")) {
     throw new TypeError("screen-surfaces.v1 needs screen.v2");
   }
+  // CAD-2525 — the host tells a frame it is mounted in the chat canvas
+  // (role `canvas`) and that it is read-only. It rides on the surface push.
+  const canvasAccepted = accepts.includes("screen-canvas.v1");
+  if (canvasAccepted && !surfacesAccepted) {
+    throw new TypeError("screen-canvas.v1 needs screen-surfaces.v1");
+  }
   const recordsAccepted = accepts.includes("screen-records.v1");
   if (recordsAccepted && !accepts.includes("screen.v2")) {
     throw new TypeError("screen-records.v1 needs screen.v2");
+  }
+  // CAD-2555 — a declared view's params ride on the route a records screen is pushed.
+  const routeParamsAccepted = accepts.includes("screen-route-params.v1");
+  if (routeParamsAccepted && !recordsAccepted) {
+    throw new TypeError("screen-route-params.v1 needs screen-records.v1");
   }
   const localeAccepted = accepts.includes("screen-locale.v1");
   if (localeAccepted && !accepts.includes("screen.v2")) {
@@ -389,7 +406,9 @@ export function createScreenReceiver(options = {}) {
     ...(mediaAccepted ? ["screen-media.v1"] : []),
     ...(presentationAccepted ? ["screen-presentation.v1"] : []),
     ...(surfacesAccepted ? ["screen-surfaces.v1"] : []),
+    ...(canvasAccepted ? ["screen-canvas.v1"] : []),
     ...(recordsAccepted ? ["screen-records.v1"] : []),
+    ...(routeParamsAccepted ? ["screen-route-params.v1"] : []),
     ...(localeAccepted ? ["screen-locale.v1"] : []),
     ...(audioAccepted ? [SCREEN_AUDIO_V1] : []),
     ...(audioV2Accepted ? [SCREEN_AUDIO_V2] : [])];
@@ -443,6 +462,7 @@ export function createScreenReceiver(options = {}) {
   /** CAD-1777 — the host-derived role of this mount and the surface it names. */
   let surfaceRole = "primary";
   let surfaceName = undefined;
+  let surfaceReadOnly = false;
   let leaveOwner = null;
   let seq = 0;
   // The host closes a mount that starts a second tool while one is running.
@@ -672,9 +692,13 @@ export function createScreenReceiver(options = {}) {
         // Field set, not an exact key string: the host sends `modal` on every
         // surface and `surface` only for a drawer, and a strict key comparison
         // closed the channel on the first mount (SOC-52).
-        const FIELDS = new Set(["v", "op", "role", "modal", "surface"]);
+        const FIELDS = new Set(["v", "op", "role", "modal", "surface", "readOnly"]);
         if (message.v !== 1 || Object.keys(message).some((key) => !FIELDS.has(key)) ||
-            (message.role !== "primary" && message.role !== "drawer") ||
+            (message.role !== "primary" && message.role !== "drawer" && message.role !== "canvas") ||
+            // CAD-2525: `canvas` and `readOnly` are only ever sent to a frame
+            // that opted into screen-canvas.v1, and `readOnly` is only `true`.
+            ((message.role === "canvas" || message.readOnly !== undefined) && !canvasAccepted) ||
+            (message.readOnly !== undefined && message.readOnly !== true) ||
             (message.modal !== undefined && typeof message.modal !== "boolean") ||
             (message.surface !== undefined &&
               (typeof message.surface !== "string" || !DRAWER_SURFACE.test(message.surface)))) {
@@ -682,7 +706,11 @@ export function createScreenReceiver(options = {}) {
         }
         surfaceRole = message.role;
         surfaceName = message.role === "drawer" ? message.surface : undefined;
-        onSurface?.(surfaceRole, surfaceName, message.modal === true);
+        surfaceReadOnly = message.readOnly === true;
+        // The 4th argument exists only for a read-only mount, so a callback
+        // written before screen-canvas.v1 sees exactly the arguments it did.
+        if (surfaceReadOnly) onSurface?.(surfaceRole, surfaceName, message.modal === true, true);
+        else onSurface?.(surfaceRole, surfaceName, message.modal === true);
         return;
       }
       if (message.op === "presentation") {
@@ -731,19 +759,25 @@ export function createScreenReceiver(options = {}) {
   return Object.freeze({
     boot,
     accepted: () => accepted,
-    call(verb, args = {}) {
+    call(verb, args = {}, callTimeoutMs = timeoutMs) {
       if (typeof verb !== "string" || verb.length === 0 || verb.length > 128) {
         return Promise.reject(new TypeError("verb must be a non-empty string of at most 128 characters"));
       }
       if (validArgs(args, maxArgsBytes) === null) {
         return Promise.reject(new TypeError(`args must be a plain object within ${argsLabel}`));
       }
-      return request("call", { verb, args });
+      if (!Number.isFinite(callTimeoutMs) || callTimeoutMs <= 0) {
+        return Promise.reject(new TypeError("call timeoutMs must be positive"));
+      }
+      return request("call", { verb, args }, undefined, callTimeoutMs);
     },
     /** The surface the host currently presents this frame in. */
     presentation: () => presentation,
-    /** CAD-1777 — the host-derived role of this mount ("primary" | "drawer"). */
+    /** CAD-1777 — the host-derived role of this mount ("primary" | "drawer" | "canvas"). */
     surfaceRole: () => surfaceRole,
+    /** CAD-2525 — true when the host says this mount is read-only (the chat
+     *  canvas); only ever true after a `screen-canvas.v1` opt-in. */
+    readOnly: () => surfaceReadOnly,
     /** The closed surface idiom this drawer mounts, when the host named one. */
     surface: () => surfaceName,
     /** Ask the host to present the app's surface in the board-wide drawer.
@@ -756,7 +790,7 @@ export function createScreenReceiver(options = {}) {
       if (presentationAccepted && !surfacesAccepted && !presented) {
         return Promise.reject(new ScreenClosedError("the host has not presented this screen"));
       }
-      if (surfaceRole !== "primary") {
+      if (surfaceRole === "drawer") {
         return Promise.reject(new ScreenClosedError("a drawer surface opens no further drawer"));
       }
       if (typeof surface !== "string" || !DRAWER_SURFACE.test(surface)) {
@@ -1025,14 +1059,21 @@ export function createScreenReceiver(options = {}) {
 /** Domain-agnostic reactive `screen.v2` bridge (`subscribe` + `getState`). */
 export function createScreenBridge(options = {}) {
   const {
-    tag, appName, records = false, actions = false, media = false, surfaces = false,
-    presentation = false, locale = false, audio = false, calls = {}, slots = {}, argBytes = ACTION_ARGS_BYTES,
+    tag, appName, records = false, actions = false, media = false, surfaces = false, canvas = false, routeParams = false,
+    presentation = false, locale = false, audio = false, calls: suppliedCalls = {}, slots: suppliedSlots = {}, catalog = false, argBytes = ACTION_ARGS_BYTES,
     singleFlight = [], writeVerbs = [], route: routeConfig, observations: observationVerbs = [],
-    pushKeys = DEFAULT_PUSH_KEYS, maxInFlight = 8, timeoutMs = 65_000, createError,
+    pushKeys = DEFAULT_PUSH_KEYS, maxInFlight = 8, timeoutMs = 65_000, sandboxForms = false, createError,
   } = options;
   if (typeof tag !== "string" || !TAG.test(tag)) fail("tag must be 1-32 lowercase letters, digits or dashes, not leading with a dash");
   if (appName !== undefined && (typeof appName !== "string" || appName.length === 0)) fail("appName must be a non-empty string when provided");
-  if (!isPlain(calls) || !isPlain(slots)) fail("calls and slots must be plain verb -> field-list maps");
+  if (typeof sandboxForms !== "boolean") fail("sandboxForms must be a boolean");
+  if (!isPlain(suppliedCalls) || !isPlain(suppliedSlots)) fail("calls and slots must be plain verb -> field-list maps");
+  if (typeof catalog !== "boolean" || (catalog && (!records || actions))) fail("catalog needs a records screen without screen-actions");
+  if (catalog && (Object.hasOwn(suppliedCalls, "catalog.call") || Object.hasOwn(suppliedCalls, "catalog.status") || Object.hasOwn(suppliedSlots, "catalog.confirm")))
+    fail("catalog verbs are configured by the catalog option");
+  const catalogFields = ["slot", "request_id", "input"];
+  const calls = catalog ? { ...suppliedCalls, "catalog.call": catalogFields, "catalog.status": catalogFields } : suppliedCalls;
+  const slots = catalog ? { ...suppliedSlots, "catalog.confirm": catalogFields } : suppliedSlots;
   if (!Number.isSafeInteger(maxInFlight) || maxInFlight < 1) fail("maxInFlight must be a positive safe integer");
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) fail("timeoutMs must be positive");
   if (createError !== undefined && typeof createError !== "function") fail("createError must be a function when provided");
@@ -1066,6 +1107,7 @@ export function createScreenBridge(options = {}) {
     if (!routeConfig.sections.includes(defaultSection)) fail("route.defaultSection must be listed in route.sections");
     parsedRouteConfig = { sections: [...routeConfig.sections], defaultSection, views: [...views], defaultView: views[0] };
   }
+  if (typeof routeParams !== "boolean" || (routeParams && (!records || !parsedRouteConfig))) fail("routeParams needs a records screen with a route");
 
   const declaredOperations = Object.freeze([...new Set([...Object.keys(calls), ...Object.keys(slots)])]);
   const declaredSet = new Set(declaredOperations);
@@ -1085,7 +1127,9 @@ export function createScreenBridge(options = {}) {
     ...(media ? ["screen-media.v1"] : []),
     ...(presentation ? ["screen-presentation.v1"] : []),
     ...(surfaces ? ["screen-surfaces.v1"] : []),
+    ...(canvas ? ["screen-canvas.v1"] : []),
     ...(records ? ["screen-records.v1"] : []),
+    ...(routeParams ? ["screen-route-params.v1"] : []),
     ...(locale ? ["screen-locale.v1"] : []),
     ...negotiatedAudio,
   ];
@@ -1094,7 +1138,7 @@ export function createScreenBridge(options = {}) {
   const makeError = (message, status = 502, extra) =>
     createError ? createError(message, status, extra) : new ScreenBridgeError(message, status, extra);
   const invalidBridge = (detail = "The screen bridge refused an invalid or retired message") => makeError(detail, 502);
-  const initialSurface = Object.freeze({ role: "primary", name: undefined, modal: false });
+  const initialSurface = Object.freeze({ role: "primary", name: undefined, modal: false, readOnly: false });
   const makeState = (patch) => Object.freeze({
     status: patch.status, snapshot: patch.snapshot, error: patch.error, pushes: patch.pushes, surface: patch.surface,
   });
@@ -1102,6 +1146,7 @@ export function createScreenBridge(options = {}) {
   let currentState = makeState({ status: "loading", snapshot: null, error: null, pushes: 0, surface: initialSurface });
   let latestAudioSession = null;
   let receiver = null;
+  let cleanupSandboxForms = null;
   let retired = false;
   let retiredCause = null;
   let inFlight = 0;
@@ -1127,21 +1172,26 @@ export function createScreenBridge(options = {}) {
     notify();
   };
 
+  // CAD-2555 — `params` is `{}` for a frame that opted in and none when it did not.
+  const validParams = (value) => isPlain(value) && Object.keys(value).length <= ROUTE_PARAMS_MAX &&
+    Object.entries(value).every(([name, v]) => ROUTE_PARAM_NAME.test(name) && typeof v === "string" && ROUTE_PARAM_VALUE.test(v));
   const parseRoute = (value) => {
     if (!parsedRouteConfig) return null;
-    const fallback = Object.freeze({
+    const withParams = (route, params) => Object.freeze(routeParams ? { ...route, params: Object.freeze({ ...params }) } : route);
+    const fallback = withParams({
       section: parsedRouteConfig.defaultSection, view: parsedRouteConfig.defaultView, record_id: null, segment_id: null,
-    });
+    }, {});
     if (value === undefined) return fallback;
-    if (!isPlain(value) || !exactKeys(value, ["section", "view", "record_id", "segment_id"])) {
+    if (!isPlain(value) || !exactKeys(value, routeParams ? ["section", "view", "record_id", "segment_id", "params"] : ["section", "view", "record_id", "segment_id"]) ||
+        (value.params !== undefined && !validParams(value.params))) {
       throw invalidBridge("Invalid screen route projection");
     }
-    return Object.freeze({
+    return withParams({
       section: parsedRouteConfig.sections.includes(value.section) ? value.section : parsedRouteConfig.defaultSection,
       view: parsedRouteConfig.views.includes(value.view) ? value.view : parsedRouteConfig.defaultView,
       record_id: typeof value.record_id === "string" && ROUTE_RECORD_ID.test(value.record_id) ? value.record_id : null,
       segment_id: typeof value.segment_id === "string" && ROUTE_RECORD_ID.test(value.segment_id) ? value.segment_id : null,
-    });
+    }, value.params ?? {});
   };
 
   const can = (verb, actionList) => {
@@ -1231,6 +1281,9 @@ export function createScreenBridge(options = {}) {
     const live = receiver;
     receiver = null;
     latestAudioSession = null;
+    const stopForms = cleanupSandboxForms;
+    cleanupSandboxForms = null;
+    stopForms?.();
     live?.teardown();
     setState({ status: "error", snapshot: null, error: err });
   };
@@ -1257,9 +1310,10 @@ export function createScreenBridge(options = {}) {
     }
   };
 
-  const cleanArgs = (verb, rawArgs, fieldsMap) => {
-    const allowed = fieldsMap[verb];
-    if (!allowed) throw makeError("This workspace doesn't offer that action.", 403, { code: "forbidden" });
+  const cleanArgs = (verb, rawArgs, fieldsMap, extraFields) => {
+    const baseAllowed = fieldsMap[verb];
+    if (!baseAllowed) throw makeError("This workspace doesn't offer that action.", 403, { code: "forbidden" });
+    const allowed = Array.isArray(extraFields) && extraFields.length > 0 ? [...baseAllowed, ...extraFields] : baseAllowed;
     const source = rawArgs === undefined ? {} : rawArgs;
     if (!isPlain(source)) throw makeError(`Invalid arguments for ${verb}`, 400, { code: "invalid" });
     const cleaned = {};
@@ -1300,9 +1354,17 @@ export function createScreenBridge(options = {}) {
       assertScope(scope);
       const fieldsMap = kind === "call" ? calls : slots;
       if (!(verb in fieldsMap) || !can(verb)) throw makeError("This workspace doesn't offer that action.", 403, { code: "forbidden" });
-      const args = cleanArgs(verb, rawArgs, fieldsMap);
-      if (inFlight >= maxInFlight) return Promise.reject(makeError("Screen bridge is busy; wait for the current request", 429, { code: "conflict" }));
       const lockKey = matchSingleFlight(verb);
+      if (extra.timeoutMs !== undefined || extra.keepAliveOnTimeout === true) {
+        if (kind === "slot" || writeVerbSet.has(verb) || lockKey) {
+          throw makeError("Optional call deadlines are not available for slots, writes, or single-flight calls", 400, { code: "invalid" });
+        }
+        if (extra.timeoutMs !== undefined && (!Number.isFinite(extra.timeoutMs) || extra.timeoutMs <= 0)) {
+          throw makeError("call timeoutMs must be positive", 400, { code: "invalid" });
+        }
+      }
+      const args = cleanArgs(verb, rawArgs, fieldsMap, extra.extraFields);
+      if (inFlight >= maxInFlight) return Promise.reject(makeError("Screen bridge is busy; wait for the current request", 429, { code: "conflict" }));
       if (lockKey && activeSingleFlight.has(lockKey)) {
         return Promise.reject(makeError("A conflicting request is already pending", 429, { code: "conflict" }));
       }
@@ -1310,7 +1372,7 @@ export function createScreenBridge(options = {}) {
       if (lockKey) activeSingleFlight.add(lockKey);
       const release = () => { inFlight -= 1; if (lockKey) activeSingleFlight.delete(lockKey); };
       const pending = kind === "call"
-        ? live.call(verb, args)
+        ? live.call(verb, args, extra.timeoutMs)
         : live.slot(verb, args, extra.anchor ?? "footer").then((event) => {
             if (event.state !== "done") {
               const parsed = readRefusal(event.refusal);
@@ -1323,7 +1385,10 @@ export function createScreenBridge(options = {}) {
         (value) => {
           release();
           let guarded;
-          try { guarded = guardData(value); } catch (err) { const mapped = mapError(err); retire(mapped); throw mapped; }
+          try {
+            guarded = guardData(value);
+            if (kind === "call" && verb === "catalog.status") guarded = catalogStatusValue(guarded);
+          } catch (err) { const mapped = mapError(err); retire(mapped); throw mapped; }
           if (writeVerbSet.has(verb) && !extra.quiet) notifyWritten();
           return guarded;
         },
@@ -1331,8 +1396,15 @@ export function createScreenBridge(options = {}) {
           release();
           const mapped = mapError(err);
           const status = mapped.status;
-          const keepOnForbidden = status === 403 && (writeVerbSet.has(verb) || extra.keepAliveOnForbidden === true);
-          if (status === 401 || status === 502 || status === 504 || (status === 403 && !keepOnForbidden)) retire(mapped);
+          const accessRevoked = mapped.message === "This app's access is no longer available.";
+          const keepOnForbidden =
+            status === 403 &&
+            !accessRevoked &&
+            (kind === "slot" || writeVerbSet.has(verb) || mapped.code === "owner_required" || extra.keepAliveOnForbidden === true);
+          const keepOnTimeout = status === 504 && !lockKey &&
+            (verb === "catalog.call" || verb === "catalog.confirm" || verb === "catalog.status" ||
+              (kind === "call" && !writeVerbSet.has(verb) && extra.keepAliveOnTimeout === true && err instanceof ScreenTimeoutError));
+          if (status === 401 || status === 502 || (status === 504 && !keepOnTimeout) || (status === 403 && !keepOnForbidden)) retire(mapped);
           throw mapped;
         },
       );
@@ -1340,6 +1412,34 @@ export function createScreenBridge(options = {}) {
       return Promise.reject(syncError);
     }
   };
+  function catalogArgs(slot, input, requestId) {
+    if (typeof slot !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/.test(slot) ||
+        !isPlain(input) || typeof requestId !== "string" || !/^[A-Za-z0-9_.:-]{8,160}$/.test(requestId))
+      throw makeError("Invalid app tool request", 400, { code: "invalid" });
+    return { slot, input, request_id: requestId };
+  }
+  function catalogReceipt(value) {
+    const price = isPlain(value) && isPlain(value.price) ? value.price : null;
+    if (!isPlain(value) || typeof value.slug !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(value.slug) ||
+        (value.effect !== "read" && value.effect !== "draft") || !price || price.currency !== "USD" ||
+        price.scale !== 6 || typeof price.amount !== "string" ||
+        !/^(0|[1-9]\d{0,9})\.\d{6}$/.test(price.amount) || !Object.hasOwn(value, "result")) {
+      const error = invalidBridge("The app tool returned an invalid receipt");
+      retire(error);
+      throw error;
+    }
+    return value;
+  }
+  function catalogStatusValue(value) {
+    if (isPlain(value) && ["not_started", "review_required", "uncertain"].includes(value.state) &&
+        Object.keys(value).length === 1) return { state: "uncertain" };
+    if (isPlain(value) && value.state === "settled" && typeof value.result_available === "boolean" &&
+        (value.result_available ? Object.keys(value).length === 3 : Object.keys(value).length === 2)) {
+      if (value.result_available) catalogReceipt(value.receipt);
+      return value;
+    }
+    throw invalidBridge("The app tool returned an invalid status");
+  }
 
   return Object.freeze({
     tag,
@@ -1371,10 +1471,10 @@ export function createScreenBridge(options = {}) {
         },
         onPresentation(mode) {
           if (!retired && !surfaces) {
-            setState({ surface: Object.freeze({ role: mode === "drawer" ? "drawer" : "primary", name: undefined, modal: false }) });
+            setState({ surface: Object.freeze({ role: mode === "drawer" ? "drawer" : "primary", name: undefined, modal: false, readOnly: false }) });
           }
         },
-        onSurface(role, name, modal) { if (!retired) setState({ surface: Object.freeze({ role, name, modal }) }); },
+        onSurface(role, name, modal, readOnly) { if (!retired) setState({ surface: Object.freeze({ role, name, modal, readOnly: readOnly === true }) }); },
         onPush(push) { acceptPush(push); },
         onError(reason) { retire(makeError(reason, 502)); },
       });
@@ -1384,9 +1484,29 @@ export function createScreenBridge(options = {}) {
         return;
       }
       receiver = created;
+      if (sandboxForms) {
+        cleanupSandboxForms?.();
+        cleanupSandboxForms = installSandboxFormActions(runtime.document ?? globalThis.document);
+      }
     },
     call: (scope, verb, args = {}, callOptions = {}) => dispatch("call", scope, verb, args, callOptions),
     slot: (scope, verb, args = {}, anchor = "footer", slotOptions = {}) => dispatch("slot", scope, verb, args, { ...slotOptions, anchor }),
+    /** Stable request IDs prevent a retry from silently repeating a paid call. */
+    catalog(scope, slot, input, requestId, anchor = "footer") {
+      let args;
+      try { args = catalogArgs(slot, input, requestId); }
+      catch (error) { return Promise.reject(error); }
+      return dispatch("call", scope, "catalog.call", args).catch((error) => {
+        if (error?.code !== "confirmation_required") throw error;
+        return dispatch("slot", scope, "catalog.confirm", args, { anchor });
+      }).then(catalogReceipt);
+    },
+    catalogStatus(scope, slot, input, requestId) {
+      let args;
+      try { args = catalogArgs(slot, input, requestId); }
+      catch (error) { return Promise.reject(error); }
+      return dispatch("call", scope, "catalog.status", args);
+    },
     tool(scope, alias, input = {}, requestId, generationScope) {
       const live = receiver;
       if (!live || retired) return Promise.reject(retiredCause ?? makeError("Screen bridge is unavailable", 503, { code: "unavailable" }));
@@ -1464,9 +1584,14 @@ export function createScreenBridge(options = {}) {
     patchRoute(patch = {}) {
       const snap = currentState.snapshot;
       if (!parsedRouteConfig || !snap || !("screen.route.patch" in calls) || !can("screen.route.patch", snap.actions) || !isPlain(patch)) return;
+      if (patch.section !== undefined && (typeof patch.section !== "string" || !parsedRouteConfig.sections.includes(patch.section))) return;
+      if (patch.view !== undefined && (typeof patch.view !== "string" || !parsedRouteConfig.views.includes(patch.view))) return;
       if (patch.record_id !== undefined && patch.record_id !== null && (typeof patch.record_id !== "string" || !ROUTABLE_ID.test(patch.record_id))) return;
       if (patch.segment_id !== undefined && patch.segment_id !== null && (typeof patch.segment_id !== "string" || !ROUTABLE_ID.test(patch.segment_id))) return;
-      void dispatch("call", snap.scope, "screen.route.patch", patch, { quiet: true, keepAliveOnForbidden: true }).catch(() => undefined);
+      if (patch.replace !== undefined && typeof patch.replace !== "boolean") return;
+      // CAD-2555 — `params` replaces the page's whole set (`{}` clears it); only a frame that opted in may send it.
+      if (patch.params !== undefined && (!routeParams || !validParams(patch.params))) return;
+      void dispatch("call", snap.scope, "screen.route.patch", patch, { quiet: true, keepAliveOnForbidden: true, extraFields: routeParams ? ["replace", "params"] : ["replace"] }).catch(() => undefined);
     },
     ownLeaveState() {
       const snap = currentState.snapshot;
@@ -1502,6 +1627,9 @@ export function createScreenBridge(options = {}) {
       const live = receiver;
       receiver = null;
       latestAudioSession = null;
+      const stopForms = cleanupSandboxForms;
+      cleanupSandboxForms = null;
+      stopForms?.();
       live?.teardown();
       retired = false;
       retiredCause = null;

@@ -1,21 +1,24 @@
-# Meeting minutes (`meeting-minutes` `0.7.1`)
+# Meeting minutes (`meeting-minutes` `0.8.0`)
 
 Structured meeting notes, decisions, follow-ups, inline live audio recording, multi-format audio file upload, and bundled agent/MCP skills for hosted Cadence workspaces.
 
-## Architecture & Contracts (`v0.7.1`)
+## Architecture & Contracts (`v0.8.0`)
 
-- **Bridge receiver**: `@cadence/app-kit@0.5.0` (`createScreenBridge`) vendored from `favcrm/cadence` (`app-kit/` + `app-kit.lock.json`), accepting `["screen.v2", "screen-records.v1", "screen-locale.v1", "screen-audio.v2"]` and emitting `{ v: 2, op: "leave", unsaved }`.
+- **Bridge receiver**: `@cadence/app-kit@0.8.2` (`createScreenBridge`) vendored from the signed [Cadence `v0.7.0-beta.2` toolchain](https://github.com/favcrm/cadence/releases/tag/v0.7.0-beta.2) (`app-kit/` + `app-kit.lock.json`), accepting `["screen.v2", "screen-records.v1", "screen-locale.v1", "screen-audio.v2"]` and emitting `{ v: 2, op: "leave", unsaved }`. A timed-out summary suggestion leaves manual editing and Save available.
 - **Shared screen components & styling**: `@cadence/screen-ui@1.0.0` (`.cadence-ui/cadence-screen-ui-1.0.0.tgz` + `screen-ui.lock.json`).
 - **Screen assets**: Static framework/client partition (`app/screens/minutes/runtime.js`, `client.js`, `minutes.css`, `screens.json`) declaring `contract: "app-screens/v2"`, `host_contract: "screen-records.v1"`, `may: ["records.call"]`, and sections `All meetings` (`?minutes=all`), `New meeting` (`?minutes=new`), and `Follow-ups` (`?minutes=followups`).
 - **Dedicated full-page views (`CMM-13`)**:
   - **New meeting (`NewMeetingPage`)**: Dedicated full-page workspace with zero drawers or modals — 1-click inline live recording (`screen-audio.v2` streaming voice level meter, segment counters, inline title/attendees, live transcript, and 1-click `End meeting & save`), drag-and-drop multi-format audio upload, and paste transcript mode.
+    When an audio segment fails, the transcript stays visible but cannot be saved until the failed segments are recovered. Retry or discard the capture.
   - **Meeting detail (`MeetingDetailPage`)**: Dedicated full-page detail view (`← All meetings`, inline title rename, `Summary | Decisions & Follow-ups | Transcript | History` tabs, and full-page editor).
+  - **Transcript size**: New and Edit measure the complete save request against the app's 16 KiB screen limit. If it does not fit, no write is sent and the full transcript remains available to copy or split.
 - **App-owned logical storage**: `app/app-storage.json` (`app-storage/v1`, `record_kind: "meeting"`, `default_table: "meetings"`) + `app/storage/001-initial.json`.
   - User-provided titles (`title_source: "user"`) take precedence over generated headings and are protected against downgrade to `"generated"` in both the client and `record_write_schema`.
   - Missing follow-up owners or due dates remain `null` (`Unassigned` / `No due date`) and are never fabricated.
 - **Bilingual UI**: Full English (`en`) and written Traditional Chinese (`zh-HK` / `zh-TW`) parity.
 - **Agent & MCP skills (`app/skills/` + `app/app-chat.json`)**:
   - `minutes-consolidation`, `transcript-intake`, and `followup-management` skill packages discoverable via `app_describe` and readable via `app_skill` across hosted chat, CLI, and `/mcp/workspace`.
+  - Consolidation can use explicit user corrections in the draft summary and follow-ups while keeping the captured transcript unchanged. Decisions still require a supporting transcript quote, and the update waits for owner approval.
   - `app-chat/v1` contexts aligned with all three screen navigation sections (`all`, `new`, `followups`).
 
 ## Commands
@@ -32,4 +35,4 @@ sh scripts/pre-push       # full local gate including archive determinism check
 
 ## Native vs Hosted Check
 
-`meeting-minutes` `0.7.1` requires `app-storage: [1]`, which is hosted-only. Running `cadence app check app --json` with Cadence `v0.5.2` exits `3` with the single `app-storage` contract refusal clause verified strictly by `.github/scripts/assert-app-check.py` and `.github/scripts/publish.mjs`.
+`meeting-minutes` `0.8.0` requires `app-storage: [1]`, which is hosted-only. Running `cadence app check app --json` with Cadence `v0.5.2` exits `3` with the single `app-storage` contract refusal clause verified strictly by `.github/scripts/assert-app-check.py` and `.github/scripts/publish.mjs`.

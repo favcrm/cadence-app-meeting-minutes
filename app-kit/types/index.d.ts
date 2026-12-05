@@ -25,7 +25,7 @@ export interface ScreenPush {
 }
 
 export type ScreenPresentationMode = "outlet" | "drawer";
-export type ScreenSurfaceRole = "primary" | "drawer";
+export type ScreenSurfaceRole = "primary" | "drawer" | "canvas";
 export type ScreenLocale = "en" | "zh-TW";
 export type ScreenAudioMode = "record" | "upload";
 export type ScreenAudioSource = "recording" | "upload";
@@ -46,6 +46,8 @@ export type ScreenCapability =
   | "screen-media.v1"
   | "screen-presentation.v1"
   | "screen-surfaces.v1"
+  | "screen-canvas.v1"
+  | "screen-route-params.v1"
   | "screen-records.v1"
   | "screen-locale.v1"
   | "screen-audio.v1"
@@ -104,7 +106,7 @@ export interface ScreenReceiverOptions {
   onSlotState?(event: SlotState): void;
   onAudioSessionEvent?(state: ScreenAudioSessionSnapshot): void;
   onPresentation?(mode: ScreenPresentationMode): void;
-  onSurface?(role: ScreenSurfaceRole, surface: string | undefined, modal: boolean): void;
+  onSurface?(role: ScreenSurfaceRole, surface: string | undefined, modal: boolean, readOnly?: boolean): void;
   accepts?: readonly ScreenCapability[];
   /** Largest JSON args/input bag to send. Defaults to 16 KiB. */
   maxArgsBytes?: number;
@@ -141,7 +143,7 @@ export interface ScreenDrawerOpenOptions {
 export interface ScreenReceiver {
   boot: ScreenBoot | null;
   accepted(): boolean;
-  call<T = unknown>(verb: string, args?: unknown): Promise<T>;
+  call<T = unknown>(verb: string, args?: unknown, timeoutMs?: number): Promise<T>;
   slot(verb: string, args?: unknown, anchor?: SlotAnchor): Promise<SlotState>;
   tool<T = unknown>(alias: string, input?: unknown, requestId?: string, generationScope?: GenerationScope): Promise<T>;
   audioCapture(options?: ScreenAudioCaptureOptions): Promise<ScreenAudioCapture>;
@@ -152,6 +154,8 @@ export interface ScreenReceiver {
   ownLeaveState(options?: { isLive?: () => boolean }): ScreenLeaveHandle | null;
   presentation(): ScreenPresentationMode;
   surfaceRole(): ScreenSurfaceRole;
+  /** True when the host says this mount is read-only (the chat canvas); needs `screen-canvas.v1`. */
+  readOnly(): boolean;
   surface(): string | undefined;
   openDrawer(surface: string, options?: ScreenDrawerOpenOptions): Promise<unknown>;
   closeDrawer(): Promise<unknown>;
@@ -165,11 +169,27 @@ export interface ScreenScope {
   contextId?: string;
 }
 
+/** One param of a view declared in `screens.json` (CAD-2555). */
+export interface ScreenViewParamDeclaration {
+  type: "date" | "string" | "enum";
+  /** `enum` only: the allowed values. */
+  values?: string[];
+  required?: boolean;
+  /**
+   * `enum` only (CAD-2710): the words the board shows for a value, `{ "<value>": { "<locale>": "<text>" } }`.
+   * Keys must be declared `values`; each lists 1 to 8 locales, up to 40 characters, no control characters.
+   * A value without one is shown humanized. Enum values themselves are unchanged.
+   */
+  labels?: Record<string, Record<string, string>>;
+}
+
 export interface ScreenRoute<Section extends string = string, View extends string = "list" | "new"> {
   section: Section;
   view: View;
   record_id: string | null;
   segment_id: string | null;
+  /** A declared view's params (name -> plain text). Present, `{}` when none, only after the `routeParams` / `screen-route-params.v1` opt-in. */
+  readonly params?: Readonly<Record<string, string>>;
 }
 
 export interface ScreenRoutePatch<Section extends string = string, View extends string = "list" | "new"> {
@@ -177,6 +197,9 @@ export interface ScreenRoutePatch<Section extends string = string, View extends 
   view?: View;
   record_id?: string | null;
   segment_id?: string | null;
+  /** Replaces the page's whole param set (`{}` clears it). Needs the `routeParams` opt-in. */
+  params?: Readonly<Record<string, string>>;
+  replace?: boolean;
 }
 
 export interface ScreenReadObservation {
@@ -189,6 +212,7 @@ export interface ScreenSurfaceSnapshot {
   readonly role: ScreenSurfaceRole;
   readonly name: string | undefined;
   readonly modal: boolean;
+  readonly readOnly: boolean;
 }
 
 export interface ScreenScopeSnapshot<
@@ -231,6 +255,9 @@ export interface ScreenBridgeRuntimeOverrides {
 export interface ScreenBridgeCallOptions {
   quiet?: boolean;
   keepAliveOnForbidden?: boolean;
+  /** Optional read deadlines are not supported for slots, declared writes, or single-flight verbs. */
+  timeoutMs?: number;
+  keepAliveOnTimeout?: boolean;
 }
 
 export interface ScreenBridgeOptions<
@@ -241,9 +268,15 @@ export interface ScreenBridgeOptions<
   tag: string;
   appName?: string;
   records?: boolean;
+  /** Enable the hosted private-app catalogue bridge on a records screen. */
+  catalog?: boolean;
   actions?: boolean;
   media?: boolean;
   surfaces?: boolean;
+  /** Opt into `canvas` / `readOnly` from the host (needs `surfaces`). */
+  canvas?: boolean;
+  /** Opt into `params` on the route and on `patchRoute` (needs `records` and `route`). */
+  routeParams?: boolean;
   presentation?: boolean;
   locale?: boolean;
   audio?: boolean | "v1" | "v2";
@@ -261,8 +294,18 @@ export interface ScreenBridgeOptions<
   pushKeys?: readonly string[];
   maxInFlight?: number;
   timeoutMs?: number;
+  sandboxForms?: boolean;
   createError?: (message: string, status: number, options?: { code?: string }) => Err;
 }
+
+export type ScreenCatalogInput = { query?: Record<string, string | number | boolean>; body?: unknown; units?: number };
+export type ScreenCatalogReceipt<T = unknown> = {
+  slug: string; effect: "read" | "draft"; price: { currency: "USD"; scale: 6; amount: string }; result: T;
+};
+export type ScreenCatalogStatus<T = unknown> =
+  | { state: "uncertain" }
+  | { state: "settled"; result_available: false }
+  | { state: "settled"; result_available: true; receipt: ScreenCatalogReceipt<T> };
 
 export interface ScreenBridge<
   Section extends string = string,
@@ -289,8 +332,21 @@ export interface ScreenBridge<
     verb: string,
     args?: Record<string, unknown>,
     anchor?: SlotAnchor,
-    options?: ScreenBridgeCallOptions,
+    options?: Omit<ScreenBridgeCallOptions, "timeoutMs" | "keepAliveOnTimeout">,
   ): Promise<T>;
+  catalog<T = unknown>(
+    scope: ScreenScope,
+    slot: string,
+    input: ScreenCatalogInput,
+    requestId: string,
+    anchor?: SlotAnchor,
+  ): Promise<ScreenCatalogReceipt<T>>;
+  catalogStatus<T = unknown>(
+    scope: ScreenScope,
+    slot: string,
+    input: ScreenCatalogInput,
+    requestId: string,
+  ): Promise<ScreenCatalogStatus<T>>;
   tool<T = unknown>(
     scope: ScreenScope,
     alias: string,
@@ -373,6 +429,7 @@ export declare const ROUTABLE_ID: RegExp;
 export declare const ROUTE_RECORD_ID: RegExp;
 
 export declare function readRefusal(value: unknown): { code: string; text: string } | null;
+export declare function installSandboxFormActions(doc?: unknown): () => void;
 export declare function validateBoot(value: unknown, expectedTag?: string): ScreenBoot;
 export declare function readBoot(documentRef?: unknown, expectedTag?: string): ScreenBoot;
 export declare function createScreenReceiver(options: ScreenReceiverOptions): ScreenReceiver;
