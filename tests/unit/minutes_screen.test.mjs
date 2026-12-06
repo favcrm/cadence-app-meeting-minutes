@@ -1306,10 +1306,11 @@ describe("Record-scoped minutes review", () => {
     const originalClear = window.clearTimeout;
     const timers = new Map();
     let next = 1000000;
+    let now = 0;
     window.setTimeout = (fn, delay, ...args) => {
-      if (![2000, 4000, 8000, 12000, 14000, 54000].includes(delay)) return originalSet.call(window, fn, delay, ...args);
+      if (![2000, 4000, 8000, 16000, 30000].includes(delay)) return originalSet.call(window, fn, delay, ...args);
       const id = next++;
-      timers.set(id, { fn, delay });
+      timers.set(id, { fn, delay, due: now + delay });
       return id;
     };
     window.clearTimeout = (id) => {
@@ -1319,8 +1320,17 @@ describe("Record-scoped minutes review", () => {
       run(delay) {
         const entry = [...timers].find(([, timer]) => timer.delay === delay);
         expect(entry).toBeDefined();
+        now = entry[1].due;
         timers.delete(entry[0]); entry[1].fn();
       },
+      runNext() {
+        const entry = [...timers].sort(([, a], [, b]) => a.due - b.due)[0];
+        expect(entry).toBeDefined();
+        now = entry[1].due;
+        timers.delete(entry[0]); entry[1].fn();
+        return now;
+      },
+      get scheduled() { return timers.size; },
       restore() { window.setTimeout = originalSet; window.clearTimeout = originalClear; },
     };
   };
@@ -1376,27 +1386,86 @@ describe("Record-scoped minutes review", () => {
     } finally { clock.restore(); }
   });
 
-  test("pending status exhausts the window and manual checks never generate", async () => {
+  test("automatically opens a receipt that is still pending after five checks", async () => {
     const clock = fakeChecks();
+    let checks = 0;
     try {
       const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
         onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
-          : args.op === "draft" ? uncertain : { ok: true, data: { state: "pending", revision: 1 } },
+          : args.op === "draft" ? uncertain
+          : ++checks <= 5 ? { ok: true, data: { state: "pending", revision: 1 } }
+          : { ok: true, data: { revision: 1, draft: proposal } },
       });
       await waitFor(() => button(host.container, "Draft minutes"));
       button(host.container, "Draft minutes").click();
-      await waitFor(() => host.container.textContent.includes("Checking draft status…"));
-      clock.run(54000);
+      await waitFor(() => clock.scheduled);
+      for (let i = 1; i <= 5; i++) {
+        clock.runNext();
+        await waitFor(() => checks === i && clock.scheduled);
+      }
+      expect(clock.runNext()).toBeGreaterThanOrEqual(54000);
+      await waitFor(() => button(host.container, "Request approval"));
+      const drafts = host.calls.filter((c) => c.args.op === "draft");
+      const statuses = host.calls.filter((c) => c.args.op === "draft_status");
+      expect(drafts.length).toBe(1);
+      expect(statuses.map((c) => c.args)).toEqual(Array(6).fill({ ...drafts[0].args, op: "draft_status" }));
+      expect(clock.scheduled).toBe(0);
+    } finally { clock.restore(); }
+  });
+
+  test("manual checks coalesce with automatic recovery and never generate again", async () => {
+    const clock = fakeChecks();
+    let reply;
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+          : args.op === "draft" ? uncertain : new Promise((resolve) => { reply = resolve; }),
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
       await waitFor(() => button(host.container, "Check draft status"));
       button(host.container, "Check draft status").click();
-      await waitFor(() => host.calls.some((c) => c.args.op === "draft_status"));
-      await waitFor(() => !button(host.container, "Check draft status")?.disabled);
+      await waitFor(() => reply && button(host.container, "Check draft status").disabled);
+      expect(clock.scheduled).toBe(0);
       button(host.container, "Check draft status").click();
-      await waitFor(() => host.calls.filter((c) => c.args.op === "draft_status").length === 2);
+      reply({ ok: true, data: { state: "pending", revision: 1 } });
+      await waitFor(() => clock.scheduled === 1 && !button(host.container, "Check draft status").disabled);
       const calls = host.calls.filter((c) => c.args.op === "draft" || c.args.op === "draft_status");
-      expect(calls.filter((c) => c.args.op === "draft").length).toBe(1);
-      expect(calls.slice(1).every((c) => c.args.request_id === calls[0].args.request_id)).toBe(true);
+      expect(calls.map((c) => c.args.op)).toEqual(["draft", "draft_status"]);
+      expect(calls[1].args).toEqual({ ...calls[0].args, op: "draft_status" });
     } finally { clock.restore(); }
+  });
+
+  test("hidden meetings pause receipt checks and check immediately on return", async () => {
+    const clock = fakeChecks();
+    const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    const visibility = (value) => {
+      hidden = value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+          : args.op === "draft" ? uncertain : { ok: true, data: { revision: 1, draft: proposal } },
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
+      await waitFor(() => clock.scheduled === 1);
+      visibility(true);
+      expect(clock.scheduled).toBe(0);
+      expect(host.calls.some((c) => c.args.op === "draft_status")).toBe(false);
+      visibility(false);
+      await waitFor(() => button(host.container, "Request approval"));
+      const draft = host.calls.find((c) => c.args.op === "draft").args;
+      expect(host.calls.filter((c) => c.args.op === "draft_status").map((c) => c.args)).toEqual([{ ...draft, op: "draft_status" }]);
+      expect(clock.scheduled).toBe(0);
+    } finally {
+      if (originalHidden) Object.defineProperty(document, "hidden", originalHidden);
+      else delete document.hidden;
+      clock.restore();
+    }
   });
 
   test("terminal refusal stops without a status check", async () => {
