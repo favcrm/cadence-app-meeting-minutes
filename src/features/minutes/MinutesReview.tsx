@@ -15,7 +15,9 @@ type Draft = { summary: string; decisions: Decision[]; followups: Followup[]; re
 type Pending = { id: string; revision: number; draft: Draft };
 type Info = { can_approve: boolean; pending: Pending | null; draft_status: boolean };
 type Generation = { request_id: string; expected_revision: number; record_id: string; locale: "en" | "zh-HK" };
-const CHECK_DELAYS = [2000, 4000, 8000, 12000, 14000, 14000];
+type DraftRecovery = { check: () => Promise<void>; stop: () => void };
+const FIRST_STATUS_DELAY_MS = 2_000;
+const MAX_STATUS_DELAY_MS = 30_000;
 const ambiguous = (e: unknown) =>
   !(e instanceof ApiError) || !e.code ||
   ["uncertain", "idempotency_in_progress", "timeout", "unavailable", "capability_unavailable"].includes(e.code);
@@ -57,12 +59,13 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   const generation = useRef<Generation | null>(null);
   const generationEpoch = useRef(0);
   const generationScope = useRef("");
-  const generationTimer = useRef<number | undefined>(undefined);
-  const deadlineTimer = useRef<number | undefined>(undefined);
-  const checkingCall = useRef(false);
+  const recovery = useRef<DraftRecovery | null>(null);
+  const stopRecovery = () => {
+    recovery.current?.stop();
+    recovery.current = null;
+  };
   const [inFlight, setInFlight] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [checkAvailable, setCheckAvailable] = useState(false);
   const identity = `${scope.installId}:${scope.digest}:${scope.contextId ?? ""}:${record.id}:${record.revision}`;
   if (generationScope.current !== identity) {
     generationScope.current = identity;
@@ -77,12 +80,10 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   }, [record.id, scope.installId, scope.digest, scope.contextId]);
   useEffect(() => {
     generation.current = null;
-    checkingCall.current = false;
-    setInFlight(false); setChecking(false); setCheckAvailable(false); setBusy(false);
+    setInFlight(false); setChecking(false); setBusy(false);
     return () => {
       generationEpoch.current++;
-      clearTimeout(generationTimer.current); clearTimeout(deadlineTimer.current);
-      generationTimer.current = undefined; deadlineTimer.current = undefined;
+      stopRecovery();
     };
   }, [identity]);
   useEffect(() => {
@@ -93,97 +94,103 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
     return () => { leave?.release(); onDirtyChange(false); };
   }, [!!draft]);
   const update = (next: Draft) => { requestKey.current = null; setDraft(next); };
-  const refreshConflict = async (pending: boolean) => {
+  const refreshConflict = async (pending: boolean, valid = () => active.current) => {
     try {
       const current = parseMeetingShowResponse(await channel.bridge.call(scope, "records.show", { record_id: record.id }, { keepAliveOnForbidden: true, keepAliveOnTimeout: true }));
       if (current.id !== record.id) return invalid();
-      if (active.current) {
+      if (valid()) {
         if (!pending && !draft) { setBase(current); onApplied(current); setError(t("reviewConflict")); generation.current = null; }
         else { setConflict(current); setConfirmed(false); setStalePending(pending); }
       }
-    } catch (e) { if (active.current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); }
+    } catch (e) { if (valid()) setError(e instanceof Error ? e.message : t("reviewUnavailable")); }
   };
   const generate = async () => {
-    if (busy) return;
+    if (busy || recovery.current) return;
     setBusy(true); setError(null); setNotice(null);
     const epoch = generationEpoch.current;
     const current = generation.current ?? { request_id: crypto.randomUUID(), expected_revision: record.revision, record_id: record.id, locale };
     generation.current = current;
     const valid = () => active.current && generationEpoch.current === epoch;
-    let exhausted = false;
-    const stopTimers = () => {
-      clearTimeout(generationTimer.current); clearTimeout(deadlineTimer.current);
-      generationTimer.current = undefined; deadlineTimer.current = undefined;
-    };
     const accept = (raw: unknown) => {
       if (!obj(raw) || !revision(raw.revision) || raw.revision !== current.expected_revision) return invalid();
       if (raw.state === "pending") return false;
       const next = parseDraft(raw.draft);
       if (valid()) {
         setBase(record); setDraft(next); setExcluded([]); setReconfirmTasks([]);
-        stopTimers(); generation.current = null; requestKey.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
+        stopRecovery(); generation.current = null; requestKey.current = null; setChecking(false); setInFlight(false);
       }
       return true;
     };
     const fail = async (e: unknown) => {
       if (!valid()) return;
+      stopRecovery();
       if (e instanceof ApiError && (e.code === "stale_revision" || e.code === "revision_conflict" || e.code === "conflict")) {
-        stopTimers(); generation.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
-        await refreshConflict(false);
-      } else if (!ambiguous(e)) {
-        stopTimers(); generation.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
-        setError(e instanceof Error ? e.message : t("reviewUnavailable"));
-      } else if (info?.draft_status) {
-        setChecking(false); setCheckAvailable(true);
+        generation.current = null;
+        await refreshConflict(false, valid);
       } else {
+        if (!ambiguous(e)) generation.current = null;
         setError(e instanceof Error ? e.message : t("reviewUnavailable"));
       }
+      if (valid()) { setChecking(false); setInFlight(false); }
     };
-    const check = async (index: number, automatic: boolean): Promise<void> => {
-      if (!valid() || checkingCall.current) return;
-      checkingCall.current = true;
-      setInFlight(true);
-      try {
-        const raw = await call({ op: "draft_status", ...current });
-        if (!valid()) return;
-        if (accept(raw)) return;
-      } catch (e) {
-        if (!valid()) return;
-        if (!ambiguous(e)) { await fail(e); return; }
-      } finally {
-        if (valid()) { checkingCall.current = false; setInFlight(false); }
-      }
-      if (!valid()) return;
-      if (automatic && !exhausted && index < CHECK_DELAYS.length) {
-        generationTimer.current = window.setTimeout(() => { generationTimer.current = undefined; void check(index + 1, true); }, CHECK_DELAYS[index]);
-      } else {
-        stopTimers();
-        setChecking(false); setCheckAvailable(true); setBusy(false);
-      }
+    const startRecovery = () => {
+      let timer: number | undefined;
+      let delay = FIRST_STATUS_DELAY_MS;
+      let inProgress = false;
+      let stopped = false;
+      const clear = () => {
+        window.clearTimeout(timer);
+        timer = undefined;
+      };
+      const canCheck = () => !stopped && valid() && !document.hidden;
+      const schedule = () => {
+        if (!canCheck()) return;
+        timer = window.setTimeout(() => void check(), delay);
+        delay = Math.min(delay * 2, MAX_STATUS_DELAY_MS);
+      };
+      const check = async () => {
+        if (!canCheck() || inProgress) return;
+        clear();
+        inProgress = true;
+        setInFlight(true);
+        try {
+          const raw = await call({ op: "draft_status", ...current });
+          if (stopped || !valid() || accept(raw)) return;
+        } catch (e) {
+          if (stopped || !valid()) return;
+          if (!ambiguous(e)) { await fail(e); return; }
+        } finally {
+          inProgress = false;
+          if (!stopped && valid()) setInFlight(false);
+        }
+        schedule();
+      };
+      const onVisibilityChange = () => {
+        if (document.hidden) clear();
+        else void check();
+      };
+      recovery.current = {
+        check,
+        stop() {
+          stopped = true;
+          clear();
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+        },
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      setChecking(true);
+      schedule();
     };
     try {
-      if (checkAvailable && info?.draft_status) {
-        setChecking(true); setCheckAvailable(false);
-        await check(CHECK_DELAYS.length, false);
-      } else {
-        const raw = await call({ op: "draft", ...current });
-        if (!valid()) return;
-        if (!accept(raw)) return invalid();
-      }
+      const raw = await call({ op: "draft", ...current });
+      if (!valid()) return;
+      if (!accept(raw)) return invalid();
     } catch (e) {
       if (!valid()) return;
-      if (ambiguous(e) && info?.draft_status && !checkAvailable) {
-        setChecking(true); setCheckAvailable(false);
-        deadlineTimer.current = window.setTimeout(() => {
-          exhausted = true; clearTimeout(generationTimer.current); generationTimer.current = undefined;
-          if (valid()) { setChecking(false); setCheckAvailable(true); setBusy(false); }
-        }, CHECK_DELAYS.reduce((sum, delay) => sum + delay, 0));
-        generationTimer.current = window.setTimeout(() => { generationTimer.current = undefined; void check(1, true); }, CHECK_DELAYS[0]);
-        return;
-      }
-      await fail(e);
+      if (ambiguous(e) && info?.draft_status) startRecovery();
+      else await fail(e);
     } finally {
-      if (valid() && generationTimer.current === undefined) setBusy(false);
+      if (valid()) setBusy(false);
     }
   };
   const submit = async () => {
@@ -272,7 +279,7 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   return <section className="card mm-review" aria-label={t("reviewTitle")}>
     {error ? <ErrorNotice>{error}</ErrorNotice> : null}{notice ? <Notice>{notice}</Notice> : null}
     {!info && !error ? <p>{t("reviewWorking")}</p> : null}
-    {info && !shown ? <><Button variant="secondary" disabled={busy || inFlight || !record.profile.transcript.trim()} onClick={() => void generate()}>{checkAvailable ? t("reviewCheckStatus") : t("reviewDraft")}</Button>{checking ? <p role="status">{t("reviewCheckingStatus")}</p> : null}{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
+    {info && !shown ? <><Button variant="secondary" disabled={busy || inFlight || !record.profile.transcript.trim()} onClick={() => { if (checking) void recovery.current?.check(); else void generate(); }}>{checking ? t("reviewCheckStatus") : t("reviewDraft")}</Button>{checking ? <p role="status">{t("reviewCheckingStatus")}</p> : null}{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
     {shown ? <>
       <h2>{readonly ? t("reviewPending") : t("reviewTitle")}</h2><p>{readonly ? t("reviewPendingReadOnly") : t("reviewIntro")}</p>
       {unavailableSource ? <div><Notice>{t("reviewConflictPending")}</Notice><strong>{t("reviewAfter")}</strong><pre className="mm-review-transcript">{record.profile.transcript}</pre></div> : null}
