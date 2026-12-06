@@ -13,7 +13,12 @@ type Decision = { id: string; text: string; source_line: number | null };
 type Followup = { id: string; task: string; owner: string | null; due: string | null; status: "open" | "done"; task_line: number | null; owner_line: number | null; due_line: number | null; reviewer_confirmed: Field[] };
 type Draft = { summary: string; decisions: Decision[]; followups: Followup[]; removed_followup_ids: string[] };
 type Pending = { id: string; revision: number; draft: Draft };
-type Info = { can_approve: boolean; pending: Pending | null };
+type Info = { can_approve: boolean; pending: Pending | null; draft_status: boolean };
+type Generation = { request_id: string; expected_revision: number; record_id: string; locale: "en" | "zh-HK" };
+const CHECK_DELAYS = [2000, 4000, 8000, 12000, 14000, 14000];
+const ambiguous = (e: unknown) =>
+  !(e instanceof ApiError) || !e.code ||
+  ["uncertain", "idempotency_in_progress", "timeout", "unavailable", "capability_unavailable"].includes(e.code);
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const id = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const line = (v: unknown): v is number | null => v === null || (Number.isSafeInteger(v) && (v as number) > 0);
@@ -28,8 +33,8 @@ function parseDraft(v: unknown): Draft {
   return v as unknown as Draft;
 }
 function parseInfo(v: unknown): Info {
-  if (!obj(v) || typeof v.can_approve !== "boolean" || !(v.pending === null || (obj(v.pending) && id(v.pending.id) && revision(v.pending.revision)))) return invalid();
-  return { can_approve: v.can_approve, pending: v.pending === null ? null : { id: (v.pending as Record<string, unknown>).id as string, revision: (v.pending as Record<string, unknown>).revision as number, draft: parseDraft((v.pending as Record<string, unknown>).draft) } };
+  if (!obj(v) || typeof v.can_approve !== "boolean" || (v.draft_status !== undefined && typeof v.draft_status !== "boolean") || !(v.pending === null || (obj(v.pending) && id(v.pending.id) && revision(v.pending.revision)))) return invalid();
+  return { can_approve: v.can_approve, draft_status: v.draft_status === true, pending: v.pending === null ? null : { id: (v.pending as Record<string, unknown>).id as string, revision: (v.pending as Record<string, unknown>).revision as number, draft: parseDraft((v.pending as Record<string, unknown>).draft) } };
 }
 const lines = (text: string) => text.split(/\r\n?|\n/);
 const source = (text: string, n: number | null) => n === null ? null : lines(text)[n - 1] ?? null;
@@ -49,13 +54,37 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   const [reconfirmTasks, setReconfirmTasks] = useState<string[]>([]);
   const active = useRef(true);
   const requestKey = useRef<string | null>(null);
-  const generationKey = useRef<string | null>(null);
+  const generation = useRef<Generation | null>(null);
+  const generationEpoch = useRef(0);
+  const generationScope = useRef("");
+  const generationTimer = useRef<number | undefined>(undefined);
+  const deadlineTimer = useRef<number | undefined>(undefined);
+  const checkingCall = useRef(false);
+  const [inFlight, setInFlight] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkAvailable, setCheckAvailable] = useState(false);
+  const identity = `${scope.installId}:${scope.digest}:${scope.contextId ?? ""}:${record.id}:${record.revision}`;
+  if (generationScope.current !== identity) {
+    generationScope.current = identity;
+    generationEpoch.current++;
+  }
   const call = (args: CallArgs["minutes.review"]) => channel.bridge.call<unknown>(scope, "minutes.review", args, { keepAliveOnForbidden: true, keepAliveOnTimeout: true });
   useEffect(() => {
     active.current = true;
-    void call({ op: "info", record_id: record.id }).then((v) => { if (active.current) setInfo(parseInfo(v)); }).catch((e) => { if (active.current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); });
-    return () => { active.current = false; };
-  }, [record.id, scope.installId, scope.digest]);
+    let current = true;
+    void call({ op: "info", record_id: record.id }).then((v) => { if (current) setInfo(parseInfo(v)); }).catch((e) => { if (current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); });
+    return () => { current = false; active.current = false; };
+  }, [record.id, scope.installId, scope.digest, scope.contextId]);
+  useEffect(() => {
+    generation.current = null;
+    checkingCall.current = false;
+    setInFlight(false); setChecking(false); setCheckAvailable(false); setBusy(false);
+    return () => {
+      generationEpoch.current++;
+      clearTimeout(generationTimer.current); clearTimeout(deadlineTimer.current);
+      generationTimer.current = undefined; deadlineTimer.current = undefined;
+    };
+  }, [identity]);
   useEffect(() => {
     onDirtyChange(!!draft);
     if (!draft) return;
@@ -69,7 +98,7 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
       const current = parseMeetingShowResponse(await channel.bridge.call(scope, "records.show", { record_id: record.id }, { keepAliveOnForbidden: true, keepAliveOnTimeout: true }));
       if (current.id !== record.id) return invalid();
       if (active.current) {
-        if (!pending && !draft) { setBase(current); onApplied(current); setError(t("reviewConflict")); generationKey.current = null; }
+        if (!pending && !draft) { setBase(current); onApplied(current); setError(t("reviewConflict")); generation.current = null; }
         else { setConflict(current); setConfirmed(false); setStalePending(pending); }
       }
     } catch (e) { if (active.current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); }
@@ -77,17 +106,85 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   const generate = async () => {
     if (busy) return;
     setBusy(true); setError(null); setNotice(null);
-    try {
-      const key = generationKey.current ?? crypto.randomUUID();
-      generationKey.current = key;
-      const raw = await call({ op: "draft", record_id: record.id, expected_revision: record.revision, request_id: key, locale });
-      if (!obj(raw) || !revision(raw.revision) || raw.revision !== record.revision) return invalid();
+    const epoch = generationEpoch.current;
+    const current = generation.current ?? { request_id: crypto.randomUUID(), expected_revision: record.revision, record_id: record.id, locale };
+    generation.current = current;
+    const valid = () => active.current && generationEpoch.current === epoch;
+    let exhausted = false;
+    const stopTimers = () => {
+      clearTimeout(generationTimer.current); clearTimeout(deadlineTimer.current);
+      generationTimer.current = undefined; deadlineTimer.current = undefined;
+    };
+    const accept = (raw: unknown) => {
+      if (!obj(raw) || !revision(raw.revision) || raw.revision !== current.expected_revision) return invalid();
+      if (raw.state === "pending") return false;
       const next = parseDraft(raw.draft);
-      if (active.current) { setBase(record); setDraft(next); setExcluded([]); setReconfirmTasks([]); generationKey.current = null; requestKey.current = null; }
+      if (valid()) {
+        setBase(record); setDraft(next); setExcluded([]); setReconfirmTasks([]);
+        stopTimers(); generation.current = null; requestKey.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
+      }
+      return true;
+    };
+    const fail = async (e: unknown) => {
+      if (!valid()) return;
+      if (e instanceof ApiError && (e.code === "stale_revision" || e.code === "revision_conflict" || e.code === "conflict")) {
+        stopTimers(); generation.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
+        await refreshConflict(false);
+      } else if (!ambiguous(e)) {
+        stopTimers(); generation.current = null; setChecking(false); setCheckAvailable(false); setBusy(false);
+        setError(e instanceof Error ? e.message : t("reviewUnavailable"));
+      } else if (info?.draft_status) {
+        setChecking(false); setCheckAvailable(true);
+      } else {
+        setError(e instanceof Error ? e.message : t("reviewUnavailable"));
+      }
+    };
+    const check = async (index: number, automatic: boolean): Promise<void> => {
+      if (!valid() || checkingCall.current) return;
+      checkingCall.current = true;
+      setInFlight(true);
+      try {
+        const raw = await call({ op: "draft_status", ...current });
+        if (!valid()) return;
+        if (accept(raw)) return;
+      } catch (e) {
+        if (!valid()) return;
+        if (!ambiguous(e)) { await fail(e); return; }
+      } finally {
+        if (valid()) { checkingCall.current = false; setInFlight(false); }
+      }
+      if (!valid()) return;
+      if (automatic && !exhausted && index < CHECK_DELAYS.length) {
+        generationTimer.current = window.setTimeout(() => { generationTimer.current = undefined; void check(index + 1, true); }, CHECK_DELAYS[index]);
+      } else {
+        stopTimers();
+        setChecking(false); setCheckAvailable(true); setBusy(false);
+      }
+    };
+    try {
+      if (checkAvailable && info?.draft_status) {
+        setChecking(true); setCheckAvailable(false);
+        await check(CHECK_DELAYS.length, false);
+      } else {
+        const raw = await call({ op: "draft", ...current });
+        if (!valid()) return;
+        if (!accept(raw)) return invalid();
+      }
     } catch (e) {
-      if (e instanceof ApiError && (e.code === "stale_revision" || e.code === "conflict")) await refreshConflict(false);
-      else if (active.current) setError(e instanceof Error ? e.message : t("reviewUnavailable"));
-    } finally { if (active.current) setBusy(false); }
+      if (!valid()) return;
+      if (ambiguous(e) && info?.draft_status && !checkAvailable) {
+        setChecking(true); setCheckAvailable(false);
+        deadlineTimer.current = window.setTimeout(() => {
+          exhausted = true; clearTimeout(generationTimer.current); generationTimer.current = undefined;
+          if (valid()) { setChecking(false); setCheckAvailable(true); setBusy(false); }
+        }, CHECK_DELAYS.reduce((sum, delay) => sum + delay, 0));
+        generationTimer.current = window.setTimeout(() => { generationTimer.current = undefined; void check(1, true); }, CHECK_DELAYS[0]);
+        return;
+      }
+      await fail(e);
+    } finally {
+      if (valid() && generationTimer.current === undefined) setBusy(false);
+    }
   };
   const submit = async () => {
     if (!draft || !info || busy || conflict) return;
@@ -175,7 +272,7 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   return <section className="card mm-review" aria-label={t("reviewTitle")}>
     {error ? <ErrorNotice>{error}</ErrorNotice> : null}{notice ? <Notice>{notice}</Notice> : null}
     {!info && !error ? <p>{t("reviewWorking")}</p> : null}
-    {info && !shown ? <><Button variant="secondary" disabled={busy || !record.profile.transcript.trim()} onClick={() => void generate()}>{t("reviewDraft")}</Button>{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
+    {info && !shown ? <><Button variant="secondary" disabled={busy || inFlight || !record.profile.transcript.trim()} onClick={() => void generate()}>{checkAvailable ? t("reviewCheckStatus") : t("reviewDraft")}</Button>{checking ? <p role="status">{t("reviewCheckingStatus")}</p> : null}{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
     {shown ? <>
       <h2>{readonly ? t("reviewPending") : t("reviewTitle")}</h2><p>{readonly ? t("reviewPendingReadOnly") : t("reviewIntro")}</p>
       {unavailableSource ? <div><Notice>{t("reviewConflictPending")}</Notice><strong>{t("reviewAfter")}</strong><pre className="mm-review-transcript">{record.profile.transcript}</pre></div> : null}

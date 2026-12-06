@@ -19,7 +19,7 @@ export interface CallArgs {
   };
   "minutes.review":
     | { op: "info"; record_id: string }
-    | { op: "draft"; record_id: string; expected_revision: number; request_id: string; locale: "en" | "zh-HK" }
+    | { op: "draft" | "draft_status"; record_id: string; expected_revision: number; request_id: string; locale: "en" | "zh-HK" }
     | { op: "submit"; record_id: string; expected_revision: number; request_id: string; draft: unknown }
     | { op: "decision"; record_id: string; proposal_id: string; decision: "approve" | "decline" };
   "screen.text-assist.v2":
