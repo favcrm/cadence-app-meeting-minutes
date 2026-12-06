@@ -1301,6 +1301,152 @@ describe("Record-scoped minutes review", () => {
   const button = (container, text) => [...container.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
   const route = { section: "all", view: "list", record_id: "meeting-review", segment_id: null };
 
+  const fakeChecks = () => {
+    const originalSet = window.setTimeout;
+    const originalClear = window.clearTimeout;
+    const timers = new Map();
+    let next = 1000000;
+    window.setTimeout = (fn, delay, ...args) => {
+      if (![2000, 4000, 8000, 12000, 14000, 54000].includes(delay)) return originalSet.call(window, fn, delay, ...args);
+      const id = next++;
+      timers.set(id, { fn, delay });
+      return id;
+    };
+    window.clearTimeout = (id) => {
+      if (!timers.delete(id)) originalClear.call(window, id);
+    };
+    return {
+      run(delay) {
+        const entry = [...timers].find(([, timer]) => timer.delay === delay);
+        expect(entry).toBeDefined();
+        timers.delete(entry[0]); entry[1].fn();
+      },
+      restore() { window.setTimeout = originalSet; window.clearTimeout = originalClear; },
+    };
+  };
+
+  test("older review hosts retry only on an explicit same-key click", async () => {
+    let attempts = 0;
+    const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null } }
+        : ++attempts === 1 ? uncertain : { ok: true, data: { revision: 1, draft: proposal } },
+    });
+    await waitFor(() => button(host.container, "Draft minutes"));
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => host.container.textContent.includes("Not confirmed"));
+    expect(host.calls.filter((c) => c.args.op === "draft").length).toBe(1);
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => button(host.container, "Request approval"));
+    const drafts = host.calls.filter((c) => c.args.op === "draft");
+    expect(drafts[1].args).toEqual(drafts[0].args);
+    expect(host.calls.some((c) => c.args.op === "draft_status")).toBe(false);
+  });
+  const uncertain = { ok: false, refusal: { code: "uncertain", text: "Not confirmed" } };
+
+  test("immediate draft success does not check status", async () => {
+    const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args) => args.op === "info"
+        ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+        : { ok: true, data: { revision: 1, draft: proposal } },
+    });
+    await waitFor(() => button(host.container, "Draft minutes"));
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => button(host.container, "Request approval"));
+    expect(host.calls.filter((c) => c.args.op === "draft").length).toBe(1);
+    expect(host.calls.some((c) => c.args.op === "draft_status")).toBe(false);
+  });
+
+  test("uncertain draft recovers automatically with the same frozen request", async () => {
+    const clock = fakeChecks();
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+          : args.op === "draft" ? uncertain : { ok: true, data: { revision: 1, draft: proposal } },
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
+      await waitFor(() => host.container.textContent.includes("Checking draft status…"));
+      expect(host.container.querySelector('[role="status"]').textContent).toContain("Checking draft status");
+      clock.run(2000);
+      await waitFor(() => button(host.container, "Request approval"));
+      const draft = host.calls.find((c) => c.args.op === "draft").args;
+      const status = host.calls.find((c) => c.args.op === "draft_status").args;
+      expect(status).toEqual({ ...draft, op: "draft_status" });
+      expect(host.calls.filter((c) => c.args.op === "draft").length).toBe(1);
+    } finally { clock.restore(); }
+  });
+
+  test("pending status exhausts the window and manual checks never generate", async () => {
+    const clock = fakeChecks();
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+          : args.op === "draft" ? uncertain : { ok: true, data: { state: "pending", revision: 1 } },
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
+      await waitFor(() => host.container.textContent.includes("Checking draft status…"));
+      clock.run(54000);
+      await waitFor(() => button(host.container, "Check draft status"));
+      button(host.container, "Check draft status").click();
+      await waitFor(() => host.calls.some((c) => c.args.op === "draft_status"));
+      await waitFor(() => !button(host.container, "Check draft status")?.disabled);
+      button(host.container, "Check draft status").click();
+      await waitFor(() => host.calls.filter((c) => c.args.op === "draft_status").length === 2);
+      const calls = host.calls.filter((c) => c.args.op === "draft" || c.args.op === "draft_status");
+      expect(calls.filter((c) => c.args.op === "draft").length).toBe(1);
+      expect(calls.slice(1).every((c) => c.args.request_id === calls[0].args.request_id)).toBe(true);
+    } finally { clock.restore(); }
+  });
+
+  test("terminal refusal stops without a status check", async () => {
+    const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } }
+        : { ok: false, refusal: { code: "forbidden", text: "Not permitted" } },
+    });
+    await waitFor(() => button(host.container, "Draft minutes"));
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => host.container.textContent.includes("Not permitted"));
+    expect(host.calls.some((c) => c.args.op === "draft_status")).toBe(false);
+    expect(button(host.container, "Check draft status")).toBeUndefined();
+  });
+
+  test("revision conflict during a status check stops recovery", async () => {
+    const clock = fakeChecks();
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args, rows) => {
+          if (args.op === "info") return { ok: true, data: { can_approve: false, pending: null, draft_status: true } };
+          if (args.op === "draft") return uncertain;
+          rows[0] = makeRecord("meeting-review", { revision: 2 });
+          return { ok: false, refusal: { code: "revision_conflict", text: "Changed" } };
+        },
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
+      await waitFor(() => host.container.textContent.includes("Checking draft status…"));
+      clock.run(2000);
+      await waitFor(() => host.container.textContent.includes("The meeting changed."));
+      expect(button(host.container, "Check draft status")).toBeUndefined();
+      expect(host.calls.filter((c) => c.args.op === "draft_status").length).toBe(1);
+    } finally { clock.restore(); }
+  });
+
+  test("unmount cancels scheduled status checks", async () => {
+    const clock = fakeChecks();
+    try {
+      const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route, review: true,
+        onReview: (args) => args.op === "info" ? { ok: true, data: { can_approve: false, pending: null, draft_status: true } } : uncertain,
+      });
+      await waitFor(() => button(host.container, "Draft minutes"));
+      button(host.container, "Draft minutes").click();
+      await waitFor(() => host.container.textContent.includes("Checking draft status…"));
+      mountedRoot.unmount(); mountedRoot = null;
+      expect(host.calls.some((c) => c.args.op === "draft_status")).toBe(false);
+      expect(() => clock.run(2000)).toThrow();
+    } finally { clock.restore(); }
+  });
+
   test("old host never shows or calls review", async () => {
     const host = mountWithMockHost({ records: [makeRecord("meeting-review")], route });
     await waitFor(() => button(host.container, "Edit minutes"));
