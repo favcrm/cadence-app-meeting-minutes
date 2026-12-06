@@ -14,7 +14,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
-import { channel, useAudioSession, useCanAudioCapture } from "../../bridge/channel";
+import { channel, useAudioSession, useCanAudioCapture, type MinutesLeaveState } from "../../bridge/channel";
 import type { DisplayScope } from "../../bridge/scope";
 import {
   measureArgsBytes,
@@ -180,6 +180,8 @@ export default function NewMeetingPage({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const liveScrollRef = useRef<HTMLDivElement>(null);
   const trackerRef = useRef<TranscriptTrackerState>(createInitialTrackerState());
+  const leaveRef = useRef<MinutesLeaveState | null>(null);
+  const createInFlight = useRef(false);
   const [stickToBottom, setStickToBottom] = useState<boolean>(true);
 
   const applyAudioSnapshot = (
@@ -256,8 +258,10 @@ export default function NewMeetingPage({
 
   useEffect(() => {
     const leave = channel.ownMinutesLeaveState();
+    leaveRef.current = leave;
     leave?.publish(dirty);
     return () => {
+      if (leaveRef.current === leave) leaveRef.current = null;
       leave?.release();
     };
   }, [dirty]);
@@ -317,6 +321,7 @@ export default function NewMeetingPage({
     durationSeconds?: number | null;
     heldAt?: string | null;
   }) => {
+    if (createInFlight.current) return;
     const next = buildCandidateArgs(override);
     if (!next.profile.transcript.trim() && !typedTitle.trim()) {
       setSubmitError(t("createEmptyError"));
@@ -332,6 +337,7 @@ export default function NewMeetingPage({
       return;
     }
 
+    createInFlight.current = true;
     setSavePending(true);
     setSubmitError(null);
     try {
@@ -341,8 +347,11 @@ export default function NewMeetingPage({
         consent_provenance: { method: "screen_form" },
       });
       const created = parseMeetingShowResponse(response);
+      // The host must observe the clean state before the route request.
+      leaveRef.current?.publish(false);
       onCreated(created);
     } catch (error) {
+      createInFlight.current = false;
       setSubmitError(error instanceof Error ? error.message : "Save refused");
     } finally {
       setSavePending(false);

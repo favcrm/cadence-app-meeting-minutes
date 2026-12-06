@@ -147,7 +147,7 @@ function MinutesScreenInner() {
 
   const route = snapshot.route;
   const activeSection = route.section;
-  const activeRecordId = activeSection === "new" ? null : (route.record_id ?? localSelectedId);
+  const activeRecordId = activeSection === "new" ? localSelectedId : (route.record_id ?? localSelectedId);
   const isNewMeetingRoute =
     !activeRecordId && (activeSection === "new" || route.view === "new" || localCreating);
 

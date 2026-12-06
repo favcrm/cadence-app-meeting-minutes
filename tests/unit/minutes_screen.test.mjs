@@ -138,6 +138,9 @@ function mountWithMockHost({
   onRecordsList = null,
   initialObservations = [],
   review = false,
+  guardRoutes = false,
+  refuseRoute = false,
+  onCreate = null,
   onReview = null,
 } = {}) {
   const rows = [...records];
@@ -145,6 +148,7 @@ function mountWithMockHost({
   const calls = [];
   const audioCommands = [];
   let hostPort = null;
+  let unsaved = false;
   let audioSnap = makeAudioSnapshot();
 
   channel.start({
@@ -203,6 +207,10 @@ function mountWithMockHost({
     const msg = event.data;
     if (msg?.op === "ready") {
       pushCurrent();
+      return;
+    }
+    if (msg?.op === "leave") {
+      unsaved = msg.unsaved;
       return;
     }
     if (msg?.op === "audio-session") {
@@ -321,6 +329,7 @@ function mountWithMockHost({
         });
       }
     } else if (msg.verb === "records.create") {
+      if (onCreate?.(msg, (outcome) => hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ...outcome }))) return;
       const created = makeRecord(msg.args.record_id, { profile: msg.args.profile, revision: 1 });
       rows.unshift(created);
       hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: true, data: { record: created } });
@@ -333,6 +342,10 @@ function mountWithMockHost({
       if (idx >= 0) rows[idx] = updated;
       hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: true, data: { record: updated } });
     } else if (msg.verb === "screen.route.patch") {
+      if (refuseRoute || (guardRoutes && unsaved)) {
+        hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: false, refusal: { code: "conflict", text: "Navigation refused" } });
+        return;
+      }
       currentRoute = {
         section: msg.args.section ?? currentRoute.section,
         view: msg.args.view ?? currentRoute.view,
@@ -352,7 +365,7 @@ function mountWithMockHost({
   mountedRoot = createRoot(mountedEl);
   mountedRoot.render(React.createElement(MinutesScreen));
 
-  return { container: mountedEl, calls, audioCommands, emitAudio, rows, pushCurrent };
+  return { container: mountedEl, calls, audioCommands, emitAudio, rows, pushCurrent, isUnsaved: () => unsaved, getRoute: () => currentRoute };
 }
 
 async function flushHostMessages(send) {
@@ -848,6 +861,63 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(updateCall.args.profile.title).toBe("Harbour City Pop-up Final Plan");
     expect(updateCall.args.profile.title_source).toBe("user");
     expect(updateCall.args.consent_provenance).toEqual({ method: "inline_rename" });
+  });
+
+  test("clears the leave guard before navigating to the saved meeting", async () => {
+    const { container, calls, rows, isUnsaved, getRoute } = mountWithMockHost({
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      guardRoutes: true,
+    });
+    await waitFor(() => container.querySelector("#mm-create-form"));
+    const form = container.querySelector("#mm-create-form");
+    setReactValue(form.querySelector(".mm-mono-textarea"), "Ada: Review the draft.");
+    await waitFor(isUnsaved);
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => container.querySelector(".mm-detail-page"));
+    expect(calls.filter((call) => call.verb === "records.create")).toHaveLength(1);
+    expect(calls.find((call) => call.verb === "screen.route.patch").args.record_id).toBe(rows[0].id);
+    expect(getRoute()).toEqual({ section: "all", view: "list", record_id: rows[0].id, segment_id: null });
+    expect(isUnsaved()).toBe(false);
+    expect(container.textContent).toContain("Review the draft");
+  });
+
+  test("keeps the draft guarded while creation is pending or refused", async () => {
+    let replyCreate;
+    const { container, calls, isUnsaved } = mountWithMockHost({
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      guardRoutes: true,
+      onCreate: (_msg, reply) => { replyCreate = reply; return true; },
+    });
+    await waitFor(() => container.querySelector("#mm-create-form"));
+    const form = container.querySelector("#mm-create-form");
+    setReactValue(form.querySelector(".mm-mono-textarea"), "Ada: Review the draft.");
+    await waitFor(isUnsaved);
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => replyCreate);
+    expect(calls.filter((call) => call.verb === "records.create")).toHaveLength(1);
+    expect(isUnsaved()).toBe(true);
+    replyCreate({ ok: false, refusal: { code: "conflict", text: "Save refused" } });
+    await waitFor(() => container.textContent.includes("Save refused"));
+    expect(isUnsaved()).toBe(true);
+    expect(container.querySelector("#mm-create-form")).toBeTruthy();
+    expect(calls.some((call) => call.verb === "screen.route.patch")).toBe(false);
+  });
+
+  test("opens the saved record locally when the host refuses the route", async () => {
+    const { container, rows, isUnsaved } = mountWithMockHost({
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      refuseRoute: true,
+    });
+    await waitFor(() => container.querySelector("#mm-create-form"));
+    const form = container.querySelector("#mm-create-form");
+    setReactValue(form.querySelector(".mm-mono-textarea"), "Ada: Review the draft.");
+    await waitFor(isUnsaved);
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitFor(() => container.querySelector(".mm-detail-page"));
+    expect(rows).toHaveLength(1);
+    expect(container.textContent).toContain("Review the draft");
   });
 
   test("creates minutes on dedicated NewMeetingPage (section=new) with Paste transcript fallback and opens full-page MeetingDetailPage", async () => {
