@@ -16,6 +16,7 @@ export interface Route {
   view: MinutesView;
   record_id: string | null;
   segment_id: string | null;
+  params?: Readonly<Record<string, string>>;
 }
 
 export interface ReadObservation {
@@ -48,12 +49,20 @@ function mapSnapshot(
   if (raw === cachedBridgeSnap && cachedScopeSnap) {
     return cachedScopeSnap;
   }
-  const route: Route = raw.route ?? {
-    section: "all",
-    view: "list",
-    record_id: null,
-    segment_id: null,
-  };
+  const route: Route = raw.route
+    ? {
+        section: raw.route.section,
+        view: raw.route.view,
+        record_id: raw.route.record_id,
+        segment_id: raw.route.segment_id,
+        ...(raw.route.params !== undefined ? { params: raw.route.params } : {}),
+      }
+    : {
+        section: "all",
+        view: "list",
+        record_id: null,
+        segment_id: null,
+      };
   cachedBridgeSnap = raw;
   cachedScopeSnap = {
     presentationLocale: raw.presentationLocale === "zh-TW" ? "zh-HK" : "en",

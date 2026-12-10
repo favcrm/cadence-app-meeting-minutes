@@ -16,18 +16,18 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 184166,
-      "sha256": "sha256:00d0b0fb87a776176efec285b89cc88f4f9ad2b2e651a66ca6a6f1efc501e9a4"
+      "size": 189926,
+      "sha256": "sha256:d5e8e2970b8d3d0ddcd5af517ecff138e3a637fbc4d106709187520625ee80a7"
     },
     {
       "name": "minutes.css",
       "media_type": "text/css",
-      "size": 47111,
-      "sha256": "sha256:0e7f054a6b76276fd2d6da6c695d53000119629f062334324b9f98dee9187c84"
+      "size": 48483,
+      "sha256": "sha256:f5f6ca3576b1c4e093ee73c0012352b9af6c6d151b3a7c782ee3e2b8e820b5c1"
     }
   ],
   "provenance": {
-    "source_digest": "sha256:c618aa1c8b4092e50eb96be0f8db59649586c95bbeac4fcb243b7f5107aab414",
+    "source_digest": "sha256:4cb9dd938d95ea4f2097a8bb167fcf60b96ea8ae45365669f7e94250edeb6e0f",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
@@ -61,5 +61,80 @@
         "label": "Follow-ups"
       }
     ]
-  }
+  },
+  "views": [
+    {
+      "id": "record",
+      "label": {
+        "en": "Record meeting",
+        "zh-TW": "錄製會議"
+      },
+      "section": "new",
+      "params": {
+        "title": {
+          "type": "string"
+        },
+        "language": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "zh",
+            "en"
+          ],
+          "labels": {
+            "auto": {
+              "en": "Auto",
+              "zh-TW": "自動"
+            },
+            "zh": {
+              "en": "Chinese / Cantonese",
+              "zh-TW": "中文 / 粵語"
+            },
+            "en": {
+              "en": "English",
+              "zh-TW": "英文"
+            }
+          }
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "record",
+            "upload",
+            "paste"
+          ],
+          "labels": {
+            "record": {
+              "en": "Live recording",
+              "zh-TW": "即時錄音"
+            },
+            "upload": {
+              "en": "Upload audio",
+              "zh-TW": "上載音訊"
+            },
+            "paste": {
+              "en": "Paste transcript",
+              "zh-TW": "貼上逐字稿"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "all",
+      "label": {
+        "en": "All meetings",
+        "zh-TW": "所有會議"
+      },
+      "section": "all"
+    },
+    {
+      "id": "followups",
+      "label": {
+        "en": "Follow-ups",
+        "zh-TW": "跟進事項"
+      },
+      "section": "followups"
+    }
+  ]
 }
