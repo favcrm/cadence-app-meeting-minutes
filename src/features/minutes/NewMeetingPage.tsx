@@ -356,6 +356,13 @@ export default function NewMeetingPage({
     snap: ScreenAudioSessionSnapshot,
     options?: { allowOverwriteManual?: boolean },
   ): string => {
+    if (
+      snap.mode === "record" &&
+      sessionStartedAtRef.current === 0 &&
+      (snap.phase === "starting" || snap.phase === "recording")
+    ) {
+      sessionStartedAtRef.current = Date.now();
+    }
     const nextTracker = reconcileStreamingTranscript(trackerRef.current, snap);
     trackerRef.current = nextTracker;
     if (snap.held_at) {
@@ -424,6 +431,13 @@ export default function NewMeetingPage({
     if (!audioSession || audioSession.phase === "idle") {
       trackerRef.current = createInitialTrackerState();
       return;
+    }
+    if (
+      audioSession.mode === "record" &&
+      isBusyAudioPhase(audioSession.phase) &&
+      mode !== "record"
+    ) {
+      setMode("record");
     }
     applyAudioSnapshot(audioSession);
     // eslint-disable-next-line react-hooks/exhaustive-deps

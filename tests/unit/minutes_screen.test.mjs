@@ -1550,6 +1550,42 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     await waitFor(() => container.querySelector("[data-mm-jump-live]") === null);
     expect(scrollEl.scrollTop).toBe(400);
   });
+
+  test("host-prestarted audio-session-event switches to record mode and checkpoints draft", async () => {
+    const { container, calls, emitAudio } = mountWithMockHost({
+      records: [],
+      route: {
+        section: "new",
+        view: "list",
+        record_id: null,
+        segment_id: null,
+        params: { mode: "upload", title: "Host Started Sync", language: "zh" },
+      },
+      audioCapture: true,
+    });
+    await waitFor(() => container.querySelector('input[type="file"]') !== null);
+
+    // Host pushes starting -> recording without clicking inside the iframe
+    emitAudio(
+      makeAudioSnapshot({
+        session_id: "sess-host-handoff",
+        mode: "record",
+        phase: "recording",
+        held_at: "2026-11-13T04:00:00Z",
+        elapsed_seconds: 16,
+        segments_total: 1,
+        segments_done: 1,
+        transcript: "Confirmed host handoff works immediately.",
+      }),
+    );
+
+    await waitFor(() => container.querySelector(".mm-live-transcript-scroll") !== null);
+    await waitFor(() => calls.some((c) => c.verb === "records.create"));
+    const draftCall = calls.find((c) => c.verb === "records.create");
+    expect(draftCall.args.profile.title).toBe("Host Started Sync");
+    expect(draftCall.args.profile.status).toBe("draft");
+    expect(draftCall.args.profile.transcript).toContain("Confirmed host handoff works immediately.");
+  });
 });
 
 describe("Record-scoped minutes review", () => {
