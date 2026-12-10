@@ -48,7 +48,7 @@ exact(
     "operations",
     "navigation",
   ],
-  ["remote_images", "startup"],
+  ["remote_images", "startup", "views"],
 );
 if (
   decl.contract !== "app-screens/v2" ||

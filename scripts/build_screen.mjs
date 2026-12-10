@@ -209,6 +209,44 @@ const decl = {
       { id: "followups", label: "Follow-ups" },
     ],
   },
+  views: [
+    {
+      id: "record",
+      label: { en: "Record meeting", "zh-TW": "錄製會議" },
+      section: "new",
+      params: {
+        title: { type: "string" },
+        language: {
+          type: "enum",
+          values: ["auto", "zh", "en"],
+          labels: {
+            auto: { en: "Auto", "zh-TW": "自動" },
+            zh: { en: "Chinese / Cantonese", "zh-TW": "中文 / 粵語" },
+            en: { en: "English", "zh-TW": "英文" },
+          },
+        },
+        mode: {
+          type: "enum",
+          values: ["record", "upload", "paste"],
+          labels: {
+            record: { en: "Live recording", "zh-TW": "即時錄音" },
+            upload: { en: "Upload audio", "zh-TW": "上載音訊" },
+            paste: { en: "Paste transcript", "zh-TW": "貼上逐字稿" },
+          },
+        },
+      },
+    },
+    {
+      id: "all",
+      label: { en: "All meetings", "zh-TW": "所有會議" },
+      section: "all",
+    },
+    {
+      id: "followups",
+      label: { en: "Follow-ups", "zh-TW": "跟進事項" },
+      section: "followups",
+    },
+  ],
 };
 const declaration = JSON.stringify(decl, null, 2) + "\n";
 if (Buffer.byteLength(declaration) > SCREEN_MANIFEST_CAP) {

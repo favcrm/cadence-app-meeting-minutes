@@ -594,14 +594,78 @@ html[data-cadence-kit] body {
   gap: 0.4rem;
 }
 
+.mm-live-transcript-wrap {
+  position: relative;
+}
+
 .mm-live-transcript-scroll {
   max-height: 22rem;
   min-height: 7.5rem;
   overflow-y: auto;
-  padding: 0.55rem;
+  padding: 0.55rem 0.55rem 2.25rem;
   border-radius: 0.4rem;
   background: var(--color-ink-875);
   border: 1px solid var(--color-ink-700);
+}
+
+.mm-jump-live-wrap {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0.65rem;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.mm-jump-live-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-ink-700));
+  background: var(--color-ink-850);
+  color: var(--color-ink-100);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-scrim) 45%, transparent);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mm-jump-live-pill:hover {
+  border-color: var(--color-accent);
+  background: var(--color-ink-800);
+}
+
+.mm-jump-live-pill:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.mm-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--color-ink-300);
+  background: var(--color-ink-800);
+  border: 1px solid var(--color-ink-700);
+  white-space: nowrap;
+}
+
+.mm-draft-badge[data-state="saved"] {
+  color: var(--color-ok);
+  border-color: color-mix(in srgb, var(--color-ok) 45%, var(--color-ink-700));
+}
+
+.mm-draft-badge[data-state="error"] {
+  color: var(--color-warn);
+  border-color: color-mix(in srgb, var(--color-warn) 45%, var(--color-ink-700));
 }
 
 .mm-live-transcript-list {
@@ -1418,7 +1482,8 @@ html[data-cadence-kit] body {
 @media (prefers-reduced-motion: reduce) {
   .mm-optional-chevron,
   .mm-voice-bar,
-  .mm-progress-fill {
+  .mm-progress-fill,
+  .mm-jump-live-pill {
     transition: none;
   }
 

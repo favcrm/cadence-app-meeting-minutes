@@ -43,8 +43,39 @@ import type { MeetingProfile, MeetingRecord } from "./types";
 type CaptureMode = "record" | "upload" | "paste";
 type LanguageChoice = "auto" | "zh" | "en";
 
+interface DraftRecordState {
+  id: string;
+  revision: number;
+  savedTranscript: string;
+  titleSource: "user" | "generated";
+  lockedUserTitle: string;
+}
+
 const VOICE_BAR_COUNT = 28;
 const WIRE_METER_WARN_BYTES = Math.floor(SCREEN_SERVICE_ARGS_BYTES * 0.85);
+const CHECKPOINT_INTERVAL_MS = 15_000;
+
+function parseTitleParam(raw: string | undefined): string {
+  if (!raw) return "";
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 200);
+}
+
+function parseLanguageParam(raw: string | undefined): LanguageChoice {
+  return raw === "zh" || raw === "en" || raw === "auto" ? raw : "auto";
+}
+
+function parseModeParam(raw: string | undefined, canAudioCapture: boolean): CaptureMode {
+  if (raw === "paste") return "paste";
+  if ((raw === "record" || raw === "upload") && canAudioCapture) return raw;
+  return canAudioCapture ? "record" : "paste";
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 function isBusyAudioPhase(phase: ScreenAudioSessionPhase | undefined): boolean {
   return (
@@ -145,24 +176,38 @@ function VoiceLevelMeter({
 
 export default function NewMeetingPage({
   scope,
+  canUpdate = true,
+  initialParams,
   onBack,
   onCreated,
+  onDraftSaved,
 }: {
   scope: DisplayScope;
+  canUpdate?: boolean;
+  initialParams?: Readonly<Record<string, string>>;
   onBack: () => void;
   onCreated: (created: MeetingRecord) => void;
+  onDraftSaved?: (saved: MeetingRecord) => void;
 }) {
   const { locale, t } = useMinutesText();
   const canAudioCapture = useCanAudioCapture();
   const audioSession = useAudioSession();
 
-  const [mode, setMode] = useState<CaptureMode>(() => (canAudioCapture ? "record" : "paste"));
-  const [userPickedMode, setUserPickedMode] = useState<boolean>(false);
-  const [language, setLanguage] = useState<LanguageChoice>("auto");
+  const [mode, setMode] = useState<CaptureMode>(() =>
+    parseModeParam(initialParams?.mode, canAudioCapture),
+  );
+  const [userPickedMode, setUserPickedMode] = useState<boolean>(
+    () =>
+      initialParams?.mode === "paste" ||
+      ((initialParams?.mode === "record" || initialParams?.mode === "upload") && canAudioCapture),
+  );
+  const [language, setLanguage] = useState<LanguageChoice>(() =>
+    parseLanguageParam(initialParams?.language),
+  );
   const wireLanguage: ScreenAudioLanguage = language === "auto" ? "" : language;
 
   const [createdAtIso] = useState<string>(() => new Date().toISOString());
-  const [typedTitle, setTypedTitle] = useState<string>("");
+  const [typedTitle, setTypedTitle] = useState<string>(() => parseTitleParam(initialParams?.title));
   const [participantsRaw, setParticipantsRaw] = useState<string>("");
   const [transcript, setTranscript] = useState<string>("");
   const [transcriptEditedManually, setTranscriptEditedManually] = useState<boolean>(false);
@@ -176,13 +221,136 @@ export default function NewMeetingPage({
   const [commandPending, setCommandPending] = useState<boolean>(false);
   const [savePending, setSavePending] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [draftSaveState, setDraftSaveState] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [unseenSegments, setUnseenSegments] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const liveScrollRef = useRef<HTMLDivElement>(null);
   const trackerRef = useRef<TranscriptTrackerState>(createInitialTrackerState());
   const leaveRef = useRef<MinutesLeaveState | null>(null);
   const createInFlight = useRef(false);
+  const mountedRef = useRef(true);
+  const draftRecordRef = useRef<DraftRecordState | null>(null);
+  const checkpointPromiseRef = useRef<Promise<void> | null>(null);
+  const lastCheckpointAtRef = useRef<number>(0);
+  const lastSeenLineCountRef = useRef<number>(0);
+  const lastScrollTopRef = useRef<number>(0);
+  const programmaticScrollUntilRef = useRef<number>(0);
+  const sessionStartedAtRef = useRef<number>(0);
   const [stickToBottom, setStickToBottom] = useState<boolean>(true);
+  const stickToBottomRef = useRef<boolean>(true);
+  stickToBottomRef.current = stickToBottom;
+
+  const scrollToLatest = (instant = false) => {
+    setStickToBottom(true);
+    setUnseenSegments(0);
+    const el = liveScrollRef.current;
+    if (!el) return;
+    programmaticScrollUntilRef.current = Date.now() + 260;
+    const behavior = instant || prefersReducedMotion() ? "auto" : "smooth";
+    if (typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    }
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const appliedParamsRef = useRef(initialParams);
+  useEffect(() => {
+    if (appliedParamsRef.current === initialParams) return;
+    appliedParamsRef.current = initialParams;
+    if (
+      audioSession?.phase &&
+      audioSession.phase !== "idle"
+    ) {
+      return;
+    }
+    if (!typedTitle.trim() && !participantsRaw.trim() && !transcript.trim()) {
+      const nextTitle = parseTitleParam(initialParams?.title);
+      if (nextTitle) setTypedTitle(nextTitle);
+      setLanguage(parseLanguageParam(initialParams?.language));
+      if (initialParams?.mode) {
+        setMode(parseModeParam(initialParams.mode, canAudioCapture));
+        setUserPickedMode(true);
+      }
+    }
+  }, [audioSession?.phase, canAudioCapture, initialParams, participantsRaw, transcript, typedTitle]);
+
+  const checkpointDraft = (override?: {
+    transcriptText?: string;
+    durationSeconds?: number | null;
+    heldAt?: string | null;
+  }) => {
+    const prevChain = checkpointPromiseRef.current ?? Promise.resolve();
+    const run = prevChain
+      .catch(() => undefined)
+      .then(async () => {
+        if (!mountedRef.current || createInFlight.current) return;
+        const candidate = buildCandidateArgs(override);
+        if (!candidate.profile.transcript.trim()) return;
+        if (candidate.bytes > SCREEN_SERVICE_ARGS_BYTES) return;
+        const existingDraft = draftRecordRef.current;
+        if (existingDraft && !canUpdate) return;
+        if (
+          existingDraft &&
+          existingDraft.savedTranscript === candidate.profile.transcript
+        ) {
+          return;
+        }
+        if (mountedRef.current) setDraftSaveState("saving");
+        try {
+          let saved: MeetingRecord;
+          if (!existingDraft) {
+            const response = await serviceCall(scopeRef.current, "records.create", {
+              record_id: createMeetingId(),
+              profile: candidate.profile,
+              consent_provenance: { method: "screen_form" },
+            });
+            saved = parseMeetingShowResponse(response);
+          } else {
+            const response = await serviceCall(scopeRef.current, "records.update", {
+              record_id: existingDraft.id,
+              expected_revision: existingDraft.revision,
+              profile: candidate.profile,
+              consent_provenance: { method: "screen_form" },
+            });
+            saved = parseMeetingShowResponse(response);
+          }
+          draftRecordRef.current = {
+            id: saved.id,
+            revision: saved.revision,
+            savedTranscript: saved.profile.transcript,
+            titleSource: saved.profile.title_source,
+            lockedUserTitle:
+              saved.profile.title_source === "user"
+                ? saved.profile.title
+                : (existingDraft?.lockedUserTitle ?? ""),
+          };
+          lastCheckpointAtRef.current = Date.now();
+          if (mountedRef.current) {
+            setDraftSaveState("saved");
+            setDraftSavedAt(
+              formatHeldAtStartClock(new Date().toISOString(), locale) ??
+                new Date().toISOString().slice(11, 16),
+            );
+            onDraftSaved?.(saved);
+          }
+        } catch {
+          if (mountedRef.current) setDraftSaveState("error");
+        }
+      });
+    checkpointPromiseRef.current = run;
+  };
 
   const applyAudioSnapshot = (
     snap: ScreenAudioSessionSnapshot,
@@ -200,7 +368,42 @@ export default function NewMeetingPage({
     if (options?.allowOverwriteManual || !transcriptEditedManually) {
       setTranscript(nextTracker.formattedTranscript);
     }
-    return nextTracker.formattedTranscript;
+    const lineCount = nextTracker.formattedTranscript.trim()
+      ? nextTracker.formattedTranscript.trim().split(/\r?\n/).length
+      : 0;
+    const prevSeenLineCount = lastSeenLineCountRef.current;
+    const addedLineCount = Math.max(0, lineCount - prevSeenLineCount);
+    if (!stickToBottomRef.current && addedLineCount > 0) {
+      setUnseenSegments((n) => n + addedLineCount);
+    }
+    lastSeenLineCountRef.current = lineCount;
+
+    const formatted = nextTracker.formattedTranscript;
+    const existingDraft = draftRecordRef.current;
+    const canCheckpointLiveRecord =
+      snap.mode === "record" &&
+      snap.segments_failed === 0 &&
+      formatted.trim().length > 0 &&
+      (snap.phase === "paused" ||
+        (snap.phase === "recording" &&
+          (snap.elapsed_seconds >= 15 ||
+            (sessionStartedAtRef.current > 0 &&
+              Date.now() - sessionStartedAtRef.current >= CHECKPOINT_INTERVAL_MS))));
+    if (canCheckpointLiveRecord) {
+      const due =
+        !existingDraft ||
+        (snap.phase === "paused" && existingDraft.savedTranscript !== formatted) ||
+        (existingDraft.savedTranscript !== formatted &&
+          Date.now() - lastCheckpointAtRef.current >= CHECKPOINT_INTERVAL_MS);
+      if (due) {
+        checkpointDraft({
+          transcriptText: formatted,
+          durationSeconds: snap.elapsed_seconds > 0 ? snap.elapsed_seconds : null,
+          heldAt: snap.held_at || createdAtIso,
+        });
+      }
+    }
+    return formatted;
   };
 
   // Switch automatically to Live recording when audio_capture capability arrives before user interacts
@@ -229,7 +432,8 @@ export default function NewMeetingPage({
   // Auto-scroll live transcript box when new segments stream in
   useEffect(() => {
     if (!stickToBottom || !liveScrollRef.current) return;
-    liveScrollRef.current.scrollTop = liveScrollRef.current.scrollHeight;
+    scrollToLatest(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transcript, audioSession?.phase, audioSession?.segments_in_flight, stickToBottom]);
 
   // Clean up any finished/active inline session when leaving NewMeetingPage
@@ -272,9 +476,16 @@ export default function NewMeetingPage({
     heldAt?: string | null;
   }) => {
     const finalTranscript = override?.transcriptText ?? transcript;
+    const lockedUserTitle =
+      draftRecordRef.current?.titleSource === "user" && !typedTitle.trim()
+        ? draftRecordRef.current.lockedUserTitle
+        : undefined;
     const { title, titleSource } = resolveTitleSubmission({
-      typedTitle,
+      typedTitle: lockedUserTitle ?? typedTitle,
       transcript: finalTranscript,
+      ...(draftRecordRef.current?.titleSource === "user"
+        ? { existingTitleSource: "user", existingTitle: draftRecordRef.current.lockedUserTitle }
+        : {}),
     });
     const { participants, participantsText } = normalizeParticipants(participantsRaw);
     const durationSeconds =
@@ -298,11 +509,21 @@ export default function NewMeetingPage({
       synthetic: false,
     };
 
-    const bytes = measureArgsBytes({
-      record_id: "mtg-preview-00000000",
-      profile,
-      consent_provenance: { method: "screen_form" },
-    });
+    const existingDraft = draftRecordRef.current;
+    const bytes = measureArgsBytes(
+      existingDraft
+        ? {
+            record_id: existingDraft.id,
+            expected_revision: existingDraft.revision,
+            profile,
+            consent_provenance: { method: "screen_form" },
+          }
+        : {
+            record_id: "mtg-preview-00000000",
+            profile,
+            consent_provenance: { method: "screen_form" },
+          },
+    );
 
     return { profile, bytes };
   };
@@ -322,8 +543,11 @@ export default function NewMeetingPage({
     heldAt?: string | null;
   }) => {
     if (createInFlight.current) return;
+    if (checkpointPromiseRef.current) {
+      await checkpointPromiseRef.current.catch(() => undefined);
+    }
     const next = buildCandidateArgs(override);
-    if (!next.profile.transcript.trim() && !typedTitle.trim()) {
+    if (!next.profile.transcript.trim() && !typedTitle.trim() && !draftRecordRef.current) {
       setSubmitError(t("createEmptyError"));
       return;
     }
@@ -341,12 +565,22 @@ export default function NewMeetingPage({
     setSavePending(true);
     setSubmitError(null);
     try {
-      const response = await serviceCall(scope, "records.create", {
-        record_id: createMeetingId(),
-        profile: next.profile,
-        consent_provenance: { method: "screen_form" },
-      });
+      const existingDraft = draftRecordRef.current;
+      const response =
+        existingDraft && canUpdate
+          ? await serviceCall(scope, "records.update", {
+              record_id: existingDraft.id,
+              expected_revision: existingDraft.revision,
+              profile: next.profile,
+              consent_provenance: { method: "screen_form" },
+            })
+          : await serviceCall(scope, "records.create", {
+              record_id: createMeetingId(),
+              profile: next.profile,
+              consent_provenance: { method: "screen_form" },
+            });
       const created = parseMeetingShowResponse(response);
+      draftRecordRef.current = null;
       // The host must observe the clean state before the route request.
       leaveRef.current?.publish(false);
       onCreated(created);
@@ -364,6 +598,13 @@ export default function NewMeetingPage({
     setTranscriptEditedManually(false);
     setEditingRawTranscript(false);
     setStickToBottom(true);
+    setUnseenSegments(0);
+    lastSeenLineCountRef.current = 0;
+    draftRecordRef.current = null;
+    lastCheckpointAtRef.current = 0;
+    sessionStartedAtRef.current = Date.now();
+    setDraftSaveState("idle");
+    setDraftSavedAt(null);
     trackerRef.current = createInitialTrackerState();
     setCommandPending(true);
     try {
@@ -381,9 +622,10 @@ export default function NewMeetingPage({
     setSubmitError(null);
     setCommandPending(true);
     try {
-      await channel.audioSession(scope, {
+      const snap = await channel.audioSession(scope, {
         action: sessionPhase === "paused" ? "resume" : "pause",
       });
+      if (snap && snap.phase !== "idle") applyAudioSnapshot(snap);
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "Unable to update recording state");
     } finally {
@@ -455,6 +697,36 @@ export default function NewMeetingPage({
     setCommandPending(true);
     try {
       await channel.audioSession(scope, { action: "cancel" });
+      if (checkpointPromiseRef.current) {
+        await checkpointPromiseRef.current.catch(() => undefined);
+      }
+      const existingDraft = draftRecordRef.current;
+      if (existingDraft && canUpdate) {
+        const archivedProfile = {
+          ...buildCandidateArgs().profile,
+          status: "archived" as const,
+        };
+        const archivedRes = await serviceCall(scope, "records.update", {
+          record_id: existingDraft.id,
+          expected_revision: existingDraft.revision,
+          profile: archivedProfile,
+          consent_provenance: { method: "screen_form" },
+        }).catch(() => null);
+        if (archivedRes) {
+          try {
+            onDraftSaved?.(parseMeetingShowResponse(archivedRes));
+          } catch {
+            // Best-effort list refresh.
+          }
+        }
+      }
+      draftRecordRef.current = null;
+      lastCheckpointAtRef.current = 0;
+      sessionStartedAtRef.current = 0;
+      lastSeenLineCountRef.current = 0;
+      setDraftSaveState("idle");
+      setDraftSavedAt(null);
+      setUnseenSegments(0);
       trackerRef.current = createInitialTrackerState();
       setTranscript("");
       setTranscriptEditedManually(false);
@@ -485,6 +757,13 @@ export default function NewMeetingPage({
     setTranscriptEditedManually(false);
     setEditingRawTranscript(false);
     setStickToBottom(true);
+    setUnseenSegments(0);
+    lastSeenLineCountRef.current = 0;
+    draftRecordRef.current = null;
+    lastCheckpointAtRef.current = 0;
+    sessionStartedAtRef.current = Date.now();
+    setDraftSaveState("idle");
+    setDraftSavedAt(null);
     trackerRef.current = createInitialTrackerState();
     setCommandPending(true);
     try {
@@ -628,19 +907,18 @@ export default function NewMeetingPage({
         </div>
 
         <div className="mm-live-transcript-actions">
-          {audioBusy && !stickToBottom ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setStickToBottom(true);
-                if (liveScrollRef.current) {
-                  liveScrollRef.current.scrollTop = liveScrollRef.current.scrollHeight;
-                }
-              }}
-            >
-              {t("liveTranscriptJumpLatest")}
-            </Button>
+          {draftSaveState === "saving" ? (
+            <span className="mm-draft-badge" data-state="saving">
+              {t("draftSavingBadge")}
+            </span>
+          ) : draftSaveState === "saved" ? (
+            <span className="mm-draft-badge" data-state="saved">
+              {t("draftSavedBadge", { time: draftSavedAt ?? "" })}
+            </span>
+          ) : draftSaveState === "error" ? (
+            <span className="mm-draft-badge" data-state="error">
+              {t("draftSaveErrorBadge")}
+            </span>
           ) : null}
 
           {!audioBusy && transcript.trim() ? (
@@ -690,60 +968,91 @@ export default function NewMeetingPage({
           ) : null}
         </>
       ) : (
-        <div
-          ref={liveScrollRef}
-          className="mm-live-transcript-scroll"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 28;
-            setStickToBottom(atBottom);
-          }}
-        >
-          <ol className="mm-live-transcript-list">
-            {parsedLiveLines.map((line, idx) => {
-              const tsLabel = line.timestamp ?? "00:00";
-              const wallClock = formatWallClockAtOffset(activeOriginIso, tsLabel, locale);
-              return (
-                <li key={idx} className="mm-live-transcript-row">
-                  <span
-                    className="mm-ts-pill mm-live-ts-pill num"
-                    title={wallClock ? `${tsLabel} · ${wallClock}` : tsLabel}
-                  >
-                    {tsLabel}
-                  </span>
-                  <div className="mm-transcript-utterance">
-                    {line.speaker ? (
-                      <strong className="mm-transcript-speaker">{line.speaker}</strong>
-                    ) : null}
-                    <span className="mm-live-transcript-text">{line.text}</span>
-                  </div>
-                  {wallClock ? <span className="mm-ts-wall num">{wallClock}</span> : null}
-                </li>
-              );
-            })}
+        <div className="mm-live-transcript-wrap">
+          <div
+            ref={liveScrollRef}
+            className="mm-live-transcript-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const curTop = el.scrollTop;
+              const prevTop = lastScrollTopRef.current;
+              lastScrollTopRef.current = curTop;
+              const distanceFromBottom = el.scrollHeight - curTop - el.clientHeight;
+              if (curTop < prevTop && distanceFromBottom > 28) {
+                programmaticScrollUntilRef.current = 0;
+                setStickToBottom(false);
+                return;
+              }
+              if (Date.now() < programmaticScrollUntilRef.current) return;
+              const atBottom = distanceFromBottom <= 28;
+              setStickToBottom(atBottom);
+              if (atBottom) setUnseenSegments(0);
+            }}
+          >
+            <ol className="mm-live-transcript-list">
+              {parsedLiveLines.map((line, idx) => {
+                const tsLabel = line.timestamp ?? "00:00";
+                const wallClock = formatWallClockAtOffset(activeOriginIso, tsLabel, locale);
+                return (
+                  <li key={idx} className="mm-live-transcript-row">
+                    <span
+                      className="mm-ts-pill mm-live-ts-pill num"
+                      title={wallClock ? `${tsLabel} · ${wallClock}` : tsLabel}
+                    >
+                      {tsLabel}
+                    </span>
+                    <div className="mm-transcript-utterance">
+                      {line.speaker ? (
+                        <strong className="mm-transcript-speaker">{line.speaker}</strong>
+                      ) : null}
+                      <span className="mm-live-transcript-text">{line.text}</span>
+                    </div>
+                    {wallClock ? <span className="mm-ts-wall num">{wallClock}</span> : null}
+                  </li>
+                );
+              })}
 
-            {audioBusy ? (
-              <li
-                className="mm-live-transcript-row mm-live-transcript-row-active"
-                data-phase={sessionPhase}
+              {audioBusy ? (
+                <li
+                  className="mm-live-transcript-row mm-live-transcript-row-active"
+                  data-phase={sessionPhase}
+                >
+                  <span className="mm-ts-pill mm-live-ts-pill mm-ts-pill-live num">
+                    {activeLiveClock}
+                  </span>
+                  <div className="mm-live-active-copy">
+                    <span
+                      className="mm-live-pulse-dot"
+                      data-paused={sessionPhase === "paused" ? "true" : undefined}
+                      aria-hidden="true"
+                    />
+                    <span className="mm-muted-copy">{activeLiveStatusCopy}</span>
+                  </div>
+                  {activeLiveWallClock ? (
+                    <span className="mm-ts-wall num">{activeLiveWallClock}</span>
+                  ) : null}
+                </li>
+              ) : null}
+            </ol>
+          </div>
+
+          {audioBusy && !stickToBottom ? (
+            <div className="mm-jump-live-wrap">
+              <button
+                type="button"
+                className="mm-jump-live-pill"
+                data-mm-jump-live
+                onClick={() => scrollToLatest(false)}
               >
-                <span className="mm-ts-pill mm-live-ts-pill mm-ts-pill-live num">
-                  {activeLiveClock}
+                <span aria-hidden="true">↓</span>
+                <span>
+                  {unseenSegments > 0
+                    ? t("liveTranscriptJumpUnseen", { count: unseenSegments })
+                    : t("liveTranscriptJumpLatest")}
                 </span>
-                <div className="mm-live-active-copy">
-                  <span
-                    className="mm-live-pulse-dot"
-                    data-paused={sessionPhase === "paused" ? "true" : undefined}
-                    aria-hidden="true"
-                  />
-                  <span className="mm-muted-copy">{activeLiveStatusCopy}</span>
-                </div>
-                {activeLiveWallClock ? (
-                  <span className="mm-ts-wall num">{activeLiveWallClock}</span>
-                ) : null}
-              </li>
-            ) : null}
-          </ol>
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
     </section>

@@ -1,7 +1,7 @@
 ---
 app: meeting-minutes
 title: Meeting minutes
-version: '0.9.3'
+version: '0.10.0'
 summary: Keep meeting transcripts, summaries, decisions and follow-ups in workspace records, with host audio capture and approved assistant consolidation.
 needs:
   connections: []
@@ -33,13 +33,16 @@ listing:
 
 # Meeting minutes
 
-This bundle installs `meeting-minutes` (`0.9.3`) with an app-owned screen
-(`screens/minutes/`, `app-screens/v2`) built on the pinned `@cadence/app-kit`
+This bundle installs `meeting-minutes` (`0.10.0`) with an app-owned screen
+(`screens/minutes/`, `app-screens/v2`, including declared Canvas views `record`,
+`all`, and `followups`) built on the pinned `@cadence/app-kit`
 bridge and `@cadence/screen-ui` controls, an app-owned `app-storage/v1` schema
 (`app-storage.json` and `storage/001-initial.json`), `app-chat/v1` contexts for
 all three screen sections (`all`, `new`, `followups`), and three bundled agent
 skills under `skills/` (`minutes-consolidation`, `transcript-intake`, and
-`followup-management`).
+`followup-management`). Live recordings and audio uploads automatically
+checkpoint durable `"draft"` records into `meetings` so transcripts survive
+reloads and remain inspectable across `/apps/meeting-minutes` and Canvas.
 
 The package requires `app-screens`, `screen-records`, `screen-startup` and
 `app-storage` v1, and optionally negotiates `screen-audio.v2` on hosts that

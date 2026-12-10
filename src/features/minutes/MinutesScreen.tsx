@@ -227,10 +227,22 @@ function MinutesScreenInner() {
         {canCreate ? (
           <NewMeetingPage
             scope={snapshot.scope}
+            canUpdate={canUpdate}
+            initialParams={route.params}
             onBack={() => navigateSection("all")}
+            onDraftSaved={(saved) => {
+              setRecords((prev) => {
+                const existed = prev.some((r) => r.id === saved.id);
+                if (!existed) setTotal((n) => n + 1);
+                return [saved, ...prev.filter((r) => r.id !== saved.id)];
+              });
+            }}
             onCreated={(created) => {
-              setRecords((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-              setTotal((prev) => prev + 1);
+              setRecords((prev) => {
+                const existed = prev.some((r) => r.id === created.id);
+                if (!existed) setTotal((n) => n + 1);
+                return [created, ...prev.filter((r) => r.id !== created.id)];
+              });
               setLocalCreating(false);
               openMeeting(created.id, "all");
             }}
@@ -248,6 +260,9 @@ function MinutesScreenInner() {
               </button>
             </div>
             <Notice state="read-only">{t("readOnlyNotice")}</Notice>
+            <p className="mm-muted-copy" data-mm-readonly-hint>
+              {t("canvasEditHint")}
+            </p>
           </section>
         )}
       </main>

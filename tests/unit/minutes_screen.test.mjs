@@ -131,6 +131,7 @@ function makeAudioSnapshot(overrides = {}) {
 function mountWithMockHost({
   records = [],
   route = { section: "all", view: "list", record_id: null, segment_id: null },
+  actions = null,
   audioCapture = false,
   onAudioSession = null,
   textAssist = false,
@@ -189,7 +190,7 @@ function mountWithMockHost({
         digest: DIGEST,
         summary: "Meeting minutes",
       },
-      actions: [
+      actions: actions ?? [
         "records.list",
         "records.show",
         "records.create",
@@ -1285,6 +1286,269 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(createCall.args.profile.transcript).toBe(
       "[00:00] Carmen Leung: Upload Harbour City roster.\n[00:45] Alex Wong: Circulate vendor delivery schedule.",
     );
+  });
+
+  test("prefills NewMeetingPage title, language, and capture mode from route.params", async () => {
+    const { container } = mountWithMockHost({
+      records: [],
+      route: {
+        section: "new",
+        view: "list",
+        record_id: null,
+        segment_id: null,
+        params: { title: "Weekly Sync", language: "zh", mode: "upload" },
+      },
+      audioCapture: true,
+    });
+
+    await waitFor(() => container.querySelector(".mm-upload-dropzone") !== null);
+    const titleInput = container.querySelector('.mm-optional-settings input[type="text"]');
+    expect(titleInput?.value).toBe("Weekly Sync");
+    const langSelect = container.querySelector('[aria-label="Speech language"]');
+    const langValue =
+      langSelect instanceof HTMLSelectElement ? langSelect.value : langSelect?.textContent;
+    expect(langValue).toContain("zh".startsWith("z") && langSelect instanceof HTMLSelectElement ? "zh" : "Chinese");
+    expect(container.querySelector("#mm-btn-choose-audio-file")).toBeTruthy();
+  });
+
+  test("checkpoints live recording incrementally, preserves user title lock, and updates the same draft on End & save", async () => {
+    const { container, calls, emitAudio } = mountWithMockHost({
+      records: [],
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      audioCapture: true,
+      onAudioSession(msg, { emitAudio: emit, getState }) {
+        if (msg.action === "start") {
+          const started = makeAudioSnapshot({
+            session_id: "sess-ckpt-1",
+            mode: "record",
+            phase: "recording",
+            held_at: "2026-11-13T04:00:00Z",
+            elapsed_seconds: 16,
+            segments_total: 1,
+            segments_done: 1,
+            transcript: "Ada Lin: First checkpoint line.",
+          });
+          emit(started);
+          return { ok: true, data: started };
+        }
+        if (msg.action === "pause") {
+          const paused = makeAudioSnapshot({
+            ...getState(),
+            phase: "paused",
+            elapsed_seconds: 25,
+            segments_total: 2,
+            segments_done: 2,
+            transcript: "Ada Lin: First checkpoint line.\nMarcus Ho: Second paused checkpoint line.",
+          });
+          emit(paused);
+          return { ok: true, data: paused };
+        }
+        if (msg.action === "stop") {
+          const stopped = makeAudioSnapshot({
+            ...getState(),
+            phase: "ready",
+            elapsed_seconds: 40,
+            segments_total: 2,
+            segments_done: 2,
+            transcript: "Ada Lin: First checkpoint line.\nMarcus Ho: Final stop line.",
+          });
+          emit(stopped);
+          return { ok: true, data: stopped };
+        }
+        return { ok: true, data: getState() };
+      },
+    });
+
+    await waitFor(() => container.querySelector("#mm-btn-start-recording") !== null);
+    const titleInput = container.querySelector('.mm-optional-settings input[type="text"]');
+    setReactValue(titleInput, "Founder Standup");
+    await waitFor(() => titleInput.value === "Founder Standup");
+
+    container.querySelector("#mm-btn-start-recording").click();
+    await waitFor(() => calls.some((c) => c.verb === "records.create"));
+    const draftCreates = calls.filter((c) => c.verb === "records.create");
+    expect(draftCreates).toHaveLength(1);
+    const draftId = draftCreates[0].args.record_id;
+    expect(draftCreates[0].args.profile.status).toBe("draft");
+    expect(draftCreates[0].args.profile.title).toBe("Founder Standup");
+    expect(draftCreates[0].args.profile.title_source).toBe("user");
+    await waitFor(() => container.querySelector('.mm-draft-badge[data-state="saved"]') !== null);
+
+    // Clearing the title after user lock must still preserve title_source="user" on subsequent checkpoint updates.
+    const liveTitleInput = container.querySelector('.mm-inline-context-card input[type="text"]');
+    setReactValue(liveTitleInput, "");
+    await waitFor(() => liveTitleInput.value === "");
+
+    const pauseBtn = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("Pause"),
+    );
+    expect(pauseBtn).toBeTruthy();
+    pauseBtn.click();
+    await waitFor(() => calls.some((c) => c.verb === "records.update"));
+    const firstUpdate = calls.find((c) => c.verb === "records.update");
+    expect(firstUpdate.args.record_id).toBe(draftId);
+    expect(firstUpdate.args.expected_revision).toBe(1);
+    expect(firstUpdate.args.profile.title).toBe("Founder Standup");
+    expect(firstUpdate.args.profile.title_source).toBe("user");
+
+    // Emit another live segment (< 15s interval) and finish with End meeting & save.
+    emitAudio(
+      makeAudioSnapshot({
+        session_id: "sess-ckpt-1",
+        mode: "record",
+        phase: "recording",
+        held_at: "2026-11-13T04:00:00Z",
+        elapsed_seconds: 30,
+        segments_total: 2,
+        segments_done: 2,
+        transcript: "Ada Lin: First checkpoint line.\nMarcus Ho: Second paused checkpoint line.",
+      }),
+    );
+    await waitFor(() => container.querySelector("#mm-btn-end-and-save") !== null);
+    container.querySelector("#mm-btn-end-and-save").click();
+
+    await waitFor(() => container.querySelector(".mm-detail-page") !== null);
+    expect(calls.filter((c) => c.verb === "records.create")).toHaveLength(1);
+    const updates = calls.filter((c) => c.verb === "records.update");
+    expect(updates.length).toBeGreaterThanOrEqual(2);
+    const finalUpdate = updates.at(-1);
+    expect(finalUpdate.args.record_id).toBe(draftId);
+    expect(finalUpdate.args.expected_revision).toBe(2);
+    expect(finalUpdate.args.profile.title).toBe("Founder Standup");
+    expect(finalUpdate.args.profile.title_source).toBe("user");
+  });
+
+  test("archives an auto-saved draft when discarding a live recording session", async () => {
+    const { container, calls } = mountWithMockHost({
+      records: [],
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      audioCapture: true,
+      onAudioSession(msg, { emitAudio: emit, getState }) {
+        if (msg.action === "start") {
+          const started = makeAudioSnapshot({
+            session_id: "sess-discard-1",
+            mode: "record",
+            phase: "recording",
+            held_at: "2026-11-13T04:00:00Z",
+            elapsed_seconds: 18,
+            segments_total: 1,
+            segments_done: 1,
+            transcript: "Ada Lin: Draft line before discard.",
+          });
+          emit(started);
+          return { ok: true, data: started };
+        }
+        if (msg.action === "stop") {
+          const stopped = makeAudioSnapshot({
+            ...getState(),
+            phase: "ready",
+            segments_done: 1,
+            segments_total: 1,
+          });
+          emit(stopped);
+          return { ok: true, data: stopped };
+        }
+        if (msg.action === "cancel") {
+          const idle = makeAudioSnapshot({ session_id: "", phase: "idle", held_at: "" });
+          emit(idle);
+          return { ok: true, data: idle };
+        }
+        return { ok: true, data: getState() };
+      },
+    });
+
+    await waitFor(() => container.querySelector("#mm-btn-start-recording") !== null);
+    container.querySelector("#mm-btn-start-recording").click();
+    await waitFor(() => calls.some((c) => c.verb === "records.create"));
+    const draftId = calls.find((c) => c.verb === "records.create").args.record_id;
+
+    container.querySelector("#mm-btn-stop-review").click();
+    await waitFor(() => container.querySelector("#mm-btn-save-minutes") !== null);
+    const discardBtn = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("Record again"),
+    );
+    expect(discardBtn).toBeTruthy();
+    discardBtn.click();
+
+    await waitFor(() =>
+      calls.some((c) => c.verb === "records.update" && c.args.profile?.status === "archived"),
+    );
+    const archiveCall = calls.find(
+      (c) => c.verb === "records.update" && c.args.profile?.status === "archived",
+    );
+    expect(archiveCall.args.record_id).toBe(draftId);
+    expect(archiveCall.args.expected_revision).toBe(1);
+  });
+
+  test("shows Canvas read-only edit hint on section=new without create rights, and tracks live scroll jump pill", async () => {
+    const readOnlyHost = mountWithMockHost({
+      records: [],
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      actions: ["records.list", "records.show", "screen.route.patch"],
+    });
+    await waitFor(() => readOnlyHost.container.querySelector("[data-mm-readonly-hint]") !== null);
+    expect(readOnlyHost.container.textContent).toContain("Edit here");
+    mountedRoot.unmount();
+    mountedRoot = null;
+    mountedEl.remove();
+    mountedEl = null;
+    channel.resetForTests();
+    resetScopeForTests();
+
+    const { container, emitAudio } = mountWithMockHost({
+      records: [],
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      audioCapture: true,
+    });
+    await waitFor(() => container.querySelector("#mm-btn-start-recording") !== null);
+    container.querySelector("#mm-btn-start-recording").click();
+    await waitFor(() => container.querySelector(".mm-live-transcript-scroll") !== null);
+
+    const scrollEl = container.querySelector(".mm-live-transcript-scroll");
+    Object.defineProperty(scrollEl, "scrollHeight", { value: 400, configurable: true });
+    Object.defineProperty(scrollEl, "clientHeight", { value: 160, configurable: true });
+
+    emitAudio(
+      makeAudioSnapshot({
+        session_id: "sess-rec-01",
+        mode: "record",
+        phase: "recording",
+        held_at: "2026-11-13T04:00:00Z",
+        elapsed_seconds: 8,
+        segments_total: 2,
+        segments_done: 2,
+        transcript:
+          "Ada Lin: Confirm Harbour City launch date next Tuesday.\nMarcus Ho: Share venue floorplan.",
+      }),
+    );
+    await waitFor(() => scrollEl.scrollTop === 400);
+
+    // User scrolls up to read earlier lines -> detaches auto-scroll and shows jump pill.
+    scrollEl.scrollTop = 80;
+    scrollEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await waitFor(() => container.querySelector("[data-mm-jump-live]") !== null);
+
+    // New streaming line arrives while detached -> pill shows unseen segment count.
+    emitAudio(
+      makeAudioSnapshot({
+        session_id: "sess-rec-01",
+        mode: "record",
+        phase: "recording",
+        held_at: "2026-11-13T04:00:00Z",
+        elapsed_seconds: 12,
+        segments_total: 3,
+        segments_done: 3,
+        transcript:
+          "Ada Lin: Confirm Harbour City launch date next Tuesday.\nMarcus Ho: Share venue floorplan.\nPriya Nair: Confirm AV vendor by Thursday.",
+      }),
+    );
+    await waitFor(() =>
+      (container.querySelector("[data-mm-jump-live]")?.textContent ?? "").includes("1 new"),
+    );
+
+    container.querySelector("[data-mm-jump-live]").click();
+    await waitFor(() => container.querySelector("[data-mm-jump-live]") === null);
+    expect(scrollEl.scrollTop).toBe(400);
   });
 });
 

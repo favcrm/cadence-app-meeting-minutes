@@ -25,6 +25,7 @@ function createMinutesBridge(): ScreenBridge<MinutesSection, MinutesView, ApiErr
     tag: "minutes",
     appName: "meeting-minutes",
     records: true,
+    routeParams: true,
     surfaces: false,
     locale: true,
     audio: "v2",

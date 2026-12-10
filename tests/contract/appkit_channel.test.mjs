@@ -60,7 +60,7 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     ).toThrow();
   });
 
-  test("advertises the exact 4 capabilities (including screen-audio.v2, without drawers) on ready and maps refusal codes accurately", async () => {
+  test("advertises the exact 5 capabilities (including screen-route-params.v1 and screen-audio.v2, without drawers) on ready and maps refusal codes accurately", async () => {
     resetScopeForTests();
     let hostPort = null;
     let initPayload = null;
@@ -148,13 +148,25 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
       accepts: [
         "screen.v2",
         "screen-records.v1",
+        "screen-route-params.v1",
         "screen-locale.v1",
         "screen-audio.v2",
       ],
     });
 
-    hostPort.postMessage(makePush({ route: { section: "new", view: "list", record_id: null, segment_id: null } }));
+    hostPort.postMessage(
+      makePush({
+        route: {
+          section: "new",
+          view: "list",
+          record_id: null,
+          segment_id: null,
+          params: { title: "Sync", language: "zh" },
+        },
+      }),
+    );
     await new Promise((r) => setTimeout(r, 15));
+    expect(ch.bridge.getSnapshot()?.route.params).toEqual({ title: "Sync", language: "zh" });
 
     let ungrantedErr = null;
     try {
@@ -170,7 +182,13 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     hostPort.postMessage(
       makePush({
         audio_capture: 1,
-        route: { section: "new", view: "list", record_id: null, segment_id: null },
+        route: {
+          section: "new",
+          view: "list",
+          record_id: null,
+          segment_id: null,
+          params: { title: "Sync", language: "zh" },
+        },
       }),
     );
     await new Promise((r) => setTimeout(r, 15));
@@ -256,7 +274,13 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
       makePush({
         context_id: "default",
         presentation_locale: "zh-TW",
-        route: { section: "new", view: "list", record_id: null, segment_id: null },
+        route: {
+          section: "new",
+          view: "list",
+          record_id: null,
+          segment_id: null,
+          params: { title: "Sync", language: "zh" },
+        },
         contexts: [{ id: "default", label: "Meeting minutes" }],
         runs: [],
         outbox: [],
@@ -282,6 +306,7 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     expect(scope).toBeTruthy();
     expect(scope.presentationLocale).toBe("zh-HK");
     expect(scope.route?.section).toBe("new");
+    expect(scope.route?.params).toEqual({ title: "Sync", language: "zh" });
     expect(admitted("records.create", scope.actions)).toBe(true);
     expect(admitted("screen.drawer.open", scope.actions)).toBe(false);
     expect(scope.actions).not.toContain("records.delete");
