@@ -96,7 +96,7 @@ export const EN_TEXT = {
   untitledMeeting: "Untitled meeting",
   noParticipants: "Attendees not listed",
   readOnlyNotice: "Read-only view — an owner can create or edit meeting minutes.",
-  canvasEditHint: "In Canvas, click Edit here in the header — or open the full Meeting minutes app — to record or save a meeting.",
+  canvasEditHint: "In Canvas, click Start recording or Edit here in the header — or open the full Meeting minutes app — to capture or save a meeting.",
   loadingMeetings: "Reading meetings…",
   loadingRecord: "Reading meeting minutes…",
   emptyTitle: "No meeting minutes yet",
@@ -254,6 +254,11 @@ export const EN_TEXT = {
   wireBudgetExceeded:
     "This meeting exceeds the save limit ({used} / {max} bytes). Nothing was saved. Copy the transcript before splitting it across meetings.",
   reviewLeaveConfirm: "Discard the unsent minutes draft?",
+  reviewAgentBound: "AI drafter: @{name}",
+  reviewAgentRequiredTitle: "Connect Meeting Note Scribe to draft minutes",
+  reviewAgentRequiredBody:
+    "AI minutes drafting runs through the specialist agent connected to this app. Hire or connect Meeting Note Scribe (@meeting-scribe) in Manage Meeting minutes or Agents, then check again. You can still edit and save minutes manually.",
+  reviewAgentRecheck: "Check again",
   reviewDraft: "Draft minutes",
   reviewCheckingStatus: "Checking draft status…",
   reviewCheckStatus: "Check draft status",
@@ -396,7 +401,7 @@ export const ZH_HK_TEXT: Record<MinutesTextKey, string> = {
   untitledMeeting: "未命名會議",
   noParticipants: "未列出出席者",
   readOnlyNotice: "唯讀檢視 — 只有工作區擁有者可新增或編輯會議紀錄。",
-  canvasEditHint: "在畫布中，請點擊標題列的「在此編輯」或開啟完整「會議紀錄」應用程式，即可開始錄音或儲存會議。",
+  canvasEditHint: "在畫布中，請點擊標題列的「開始錄音」或「在此編輯」，或開啟完整「會議紀錄」應用程式，即可錄音或儲存會議。",
   loadingMeetings: "正在讀取會議紀錄…",
   loadingRecord: "正在讀取會議詳情…",
   emptyTitle: "尚無會議紀錄",
@@ -550,6 +555,11 @@ export const ZH_HK_TEXT: Record<MinutesTextKey, string> = {
   wireBudgetExceeded:
     "此會議超出儲存上限（{used} / {max} 位元組）。未有儲存任何變更。請先複製逐字稿，再分拆成多個會議紀錄。",
   reviewLeaveConfirm: "要放棄尚未提交的會議紀錄草稿嗎？",
+  reviewAgentBound: "AI 草擬專員：@{name}",
+  reviewAgentRequiredTitle: "請先連結會議紀錄專員以草擬會議紀錄",
+  reviewAgentRequiredBody:
+    "AI 會議紀錄草擬會透過已連結此應用程式的專員執行。請前往「管理會議紀錄」或「專員」聘用並連結會議紀錄專員（@meeting-scribe），然後重新檢查。你仍可手動編輯及儲存會議紀錄。",
+  reviewAgentRecheck: "重新檢查",
   reviewDraft: "草擬會議紀錄",
   reviewCheckingStatus: "正在檢查草稿狀態…",
   reviewCheckStatus: "檢查草稿狀態",

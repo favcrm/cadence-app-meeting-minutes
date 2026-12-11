@@ -1906,4 +1906,106 @@ describe("Record-scoped minutes review", () => {
     expect(button(host.container, "Draft minutes")).toBeUndefined();
     expect(button(host.container, "Approve & save")).toBeUndefined();
   });
+
+  test("bound specialist agent displays AI drafter attribution and allows drafting", async () => {
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args) => {
+        if (args.op === "info") {
+          return {
+            ok: true,
+            data: {
+              can_approve: true,
+              agent_required: true,
+              agent: { id: "ap_scribe_1", name: "meeting-scribe", catalogue: "meeting-scribe" },
+              pending: null,
+            },
+          };
+        }
+        return {
+          ok: true,
+          data: {
+            revision: 1,
+            agent: { id: "ap_scribe_1", name: "meeting-scribe", catalogue: "meeting-scribe" },
+            draft: structuredClone(proposal),
+          },
+        };
+      },
+    });
+    await waitFor(() => host.container.querySelector('[data-mm-review-agent="bound"]'));
+    expect(host.container.querySelector('[data-mm-review-agent="bound"]').textContent).toContain("@meeting-scribe");
+    expect(button(host.container, "Draft minutes").disabled).toBe(false);
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => button(host.container, "Approve & save"));
+    expect(host.container.textContent).toContain("Synthetic reviewed summary");
+  });
+
+  test("unbound specialist agent shows connect callout, disables drafting, and recovers on Check again", async () => {
+    let infoCalls = 0;
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: () => {
+        infoCalls += 1;
+        return {
+          ok: true,
+          data: {
+            can_approve: true,
+            agent_required: true,
+            agent: infoCalls === 1 ? null : { id: "ap_scribe_1", name: "meeting-scribe", catalogue: "meeting-scribe" },
+            pending: null,
+          },
+        };
+      },
+    });
+    await waitFor(() => host.container.querySelector('[data-mm-review-agent="required"]'));
+    expect(host.container.textContent).toContain("Connect Meeting Note Scribe to draft minutes");
+    expect(button(host.container, "Draft minutes").disabled).toBe(true);
+    button(host.container, "Check again").click();
+    await waitFor(() => host.container.querySelector('[data-mm-review-agent="bound"]'));
+    expect(host.container.querySelector('[data-mm-review-agent="required"]')).toBeNull();
+    expect(button(host.container, "Draft minutes").disabled).toBe(false);
+  });
+
+  test("409 meeting_minutes_agent_profile_required on draft switches cleanly to connect callout", async () => {
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: (args) => {
+        if (args.op === "info") {
+          return {
+            ok: true,
+            data: {
+              can_approve: true,
+              agent_required: true,
+              agent: { id: "ap_scribe_1", name: "meeting-scribe", catalogue: "meeting-scribe" },
+              pending: null,
+            },
+          };
+        }
+        return {
+          ok: false,
+          refusal: {
+            code: "meeting_minutes_agent_profile_required",
+            text: "Connect a Meeting Note Scribe (or workspace agent) to Meeting minutes before generating AI minutes.",
+          },
+        };
+      },
+    });
+    await waitFor(() => button(host.container, "Draft minutes"));
+    button(host.container, "Draft minutes").click();
+    await waitFor(() => host.container.querySelector('[data-mm-review-agent="required"]'));
+    expect(host.container.querySelector('[data-mm-review-agent="bound"]')).toBeNull();
+    expect(button(host.container, "Draft minutes").disabled).toBe(true);
+  });
+
+  test("malformed agent attribution in review info fails closed", async () => {
+    const host = mountWithMockHost({
+      records: [makeRecord("meeting-review")], route, review: true,
+      onReview: () => ({
+        ok: true,
+        data: { can_approve: true, agent_required: true, agent: { id: "", name: 123 }, pending: null },
+      }),
+    });
+    await waitFor(() => host.container.textContent.includes("Invalid minutes review receipt"));
+    expect(button(host.container, "Draft minutes")).toBeUndefined();
+  });
 });

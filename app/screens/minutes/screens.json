@@ -16,18 +16,18 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 190090,
-      "sha256": "sha256:9873a19478b478a7301e2e03aa9fcee9f0f5d86f99f4961cc549e4158610b33a"
+      "size": 192443,
+      "sha256": "sha256:02a1cc92c791ae56baca19b40dc0bcb66cb8f269e6613d5bea15d2a5febf5003"
     },
     {
       "name": "minutes.css",
       "media_type": "text/css",
-      "size": 48483,
-      "sha256": "sha256:f5f6ca3576b1c4e093ee73c0012352b9af6c6d151b3a7c782ee3e2b8e820b5c1"
+      "size": 48590,
+      "sha256": "sha256:819b7f22f8beb6233f3c58f81ff3e3827ac985acc658b5c04c0e3889883a3091"
     }
   ],
   "provenance": {
-    "source_digest": "sha256:19367cf951abd708845fc2dc3041fecc905bb9351677ce33173424ec379637ed",
+    "source_digest": "sha256:402f1ad4a48f6fe6a77188a324e5def51e86b9793f1a0079a7e1d543dd11a408",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },

@@ -13,7 +13,8 @@ type Decision = { id: string; text: string; source_line: number | null };
 type Followup = { id: string; task: string; owner: string | null; due: string | null; status: "open" | "done"; task_line: number | null; owner_line: number | null; due_line: number | null; reviewer_confirmed: Field[] };
 type Draft = { summary: string; decisions: Decision[]; followups: Followup[]; removed_followup_ids: string[] };
 type Pending = { id: string; revision: number; draft: Draft };
-type Info = { can_approve: boolean; pending: Pending | null; draft_status: boolean };
+type ReviewAgent = { id: string; name: string; catalogue: string | null };
+type Info = { can_approve: boolean; pending: Pending | null; draft_status: boolean; agent_required: boolean; agent: ReviewAgent | null };
 type Generation = { request_id: string; expected_revision: number; record_id: string; locale: "en" | "zh-HK" };
 type DraftRecovery = { check: () => Promise<void>; stop: () => void };
 const FIRST_STATUS_DELAY_MS = 2_000;
@@ -34,9 +35,26 @@ function parseDraft(v: unknown): Draft {
       !v.removed_followup_ids.every(id)) return invalid();
   return v as unknown as Draft;
 }
+function parseAgent(v: unknown): ReviewAgent | null {
+  if (v === undefined || v === null) return null;
+  if (!obj(v) || !id(v.id) || !id(v.name) || !(v.catalogue === undefined || nullableText(v.catalogue))) return invalid();
+  return { id: v.id, name: v.name, catalogue: typeof v.catalogue === "string" ? v.catalogue : null };
+}
 function parseInfo(v: unknown): Info {
-  if (!obj(v) || typeof v.can_approve !== "boolean" || (v.draft_status !== undefined && typeof v.draft_status !== "boolean") || !(v.pending === null || (obj(v.pending) && id(v.pending.id) && revision(v.pending.revision)))) return invalid();
-  return { can_approve: v.can_approve, draft_status: v.draft_status === true, pending: v.pending === null ? null : { id: (v.pending as Record<string, unknown>).id as string, revision: (v.pending as Record<string, unknown>).revision as number, draft: parseDraft((v.pending as Record<string, unknown>).draft) } };
+  if (
+    !obj(v) ||
+    typeof v.can_approve !== "boolean" ||
+    (v.draft_status !== undefined && typeof v.draft_status !== "boolean") ||
+    (v.agent_required !== undefined && typeof v.agent_required !== "boolean") ||
+    !(v.pending === null || (obj(v.pending) && id(v.pending.id) && revision(v.pending.revision)))
+  ) return invalid();
+  return {
+    can_approve: v.can_approve,
+    draft_status: v.draft_status === true,
+    agent_required: v.agent_required === true,
+    agent: parseAgent(v.agent),
+    pending: v.pending === null ? null : { id: (v.pending as Record<string, unknown>).id as string, revision: (v.pending as Record<string, unknown>).revision as number, draft: parseDraft((v.pending as Record<string, unknown>).draft) },
+  };
 }
 const lines = (text: string) => text.split(/\r\n?|\n/);
 const source = (text: string, n: number | null) => n === null ? null : lines(text)[n - 1] ?? null;
@@ -66,16 +84,37 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   };
   const [inFlight, setInFlight] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [agentRequiredError, setAgentRequiredError] = useState(false);
   const identity = `${scope.installId}:${scope.digest}:${scope.contextId ?? ""}:${record.id}:${record.revision}`;
   if (generationScope.current !== identity) {
     generationScope.current = identity;
     generationEpoch.current++;
   }
   const call = (args: CallArgs["minutes.review"]) => channel.bridge.call<unknown>(scope, "minutes.review", args, { keepAliveOnForbidden: true, keepAliveOnTimeout: true });
+  const refreshInfo = async () => {
+    setBusy(true); setError(null);
+    try {
+      const next = parseInfo(await call({ op: "info", record_id: record.id }));
+      if (active.current) {
+        setInfo(next);
+        if (next.agent || !next.agent_required) setAgentRequiredError(false);
+      }
+    } catch (e) {
+      if (active.current) setError(e instanceof Error ? e.message : t("reviewUnavailable"));
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  };
   useEffect(() => {
     active.current = true;
     let current = true;
-    void call({ op: "info", record_id: record.id }).then((v) => { if (current) setInfo(parseInfo(v)); }).catch((e) => { if (current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); });
+    setAgentRequiredError(false);
+    void call({ op: "info", record_id: record.id }).then((v) => {
+      if (!current) return;
+      const parsed = parseInfo(v);
+      setInfo(parsed);
+      if (parsed.agent || !parsed.agent_required) setAgentRequiredError(false);
+    }).catch((e) => { if (current) setError(e instanceof Error ? e.message : t("reviewUnavailable")); });
     return () => { current = false; active.current = false; };
   }, [record.id, scope.installId, scope.digest, scope.contextId]);
   useEffect(() => {
@@ -106,7 +145,7 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   };
   const generate = async () => {
     if (busy || recovery.current) return;
-    setBusy(true); setError(null); setNotice(null);
+    setBusy(true); setError(null); setNotice(null); setAgentRequiredError(false);
     const epoch = generationEpoch.current;
     const current = generation.current ?? { request_id: crypto.randomUUID(), expected_revision: record.revision, record_id: record.id, locale };
     generation.current = current;
@@ -115,8 +154,10 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
       if (!obj(raw) || !revision(raw.revision) || raw.revision !== current.expected_revision) return invalid();
       if (raw.state === "pending") return false;
       const next = parseDraft(raw.draft);
+      const nextAgent = raw.agent !== undefined ? parseAgent(raw.agent) : undefined;
       if (valid()) {
         setBase(record); setDraft(next); setExcluded([]); setReconfirmTasks([]);
+        if (nextAgent !== undefined) setInfo((prev) => prev ? { ...prev, agent: nextAgent } : prev);
         stopRecovery(); generation.current = null; requestKey.current = null; setChecking(false); setInFlight(false);
       }
       return true;
@@ -124,6 +165,15 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
     const fail = async (e: unknown) => {
       if (!valid()) return;
       stopRecovery();
+      if (e instanceof ApiError && e.code === "meeting_minutes_agent_profile_required") {
+        generation.current = null;
+        setAgentRequiredError(true);
+        setInfo((prev) => prev ? { ...prev, agent_required: true, agent: null } : prev);
+        setError(null);
+        setChecking(false);
+        setInFlight(false);
+        return;
+      }
       if (e instanceof ApiError && (e.code === "stale_revision" || e.code === "revision_conflict" || e.code === "conflict")) {
         generation.current = null;
         await refreshConflict(false, valid);
@@ -263,6 +313,7 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   const shown = info?.pending?.draft ?? draft;
   const readonly = !!info?.pending;
   const unavailableSource = !!info?.pending && info.pending.revision !== base.revision;
+  const missingRequiredAgent = agentRequiredError || (info?.agent_required === true && !info.agent);
   const evidence = (n: number | null, confirmedField = false) => {
     if (unavailableSource) return <span>{t("reviewMissingLine")}</span>;
     if (confirmedField) return <span>{t("reviewConfirmed")}</span>;
@@ -278,8 +329,18 @@ export default function MinutesReview({ scope, record, onApplied, onDirtyChange 
   };
   return <section className="card mm-review" aria-label={t("reviewTitle")}>
     {error ? <ErrorNotice>{error}</ErrorNotice> : null}{notice ? <Notice>{notice}</Notice> : null}
+    {info?.agent ? <p className="mm-review-agent" data-mm-review-agent="bound">{t("reviewAgentBound", { name: info.agent.name })}</p> : null}
     {!info && !error ? <p>{t("reviewWorking")}</p> : null}
-    {info && !shown ? <><Button variant="secondary" disabled={busy || inFlight || !record.profile.transcript.trim()} onClick={() => { if (checking) void recovery.current?.check(); else void generate(); }}>{checking ? t("reviewCheckStatus") : t("reviewDraft")}</Button>{checking ? <p role="status">{t("reviewCheckingStatus")}</p> : null}{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
+    {info && !shown && missingRequiredAgent ? (
+      <div className="mm-review-agent-callout" data-mm-review-agent="required">
+        <Notice>{t("reviewAgentRequiredTitle")}</Notice>
+        <p className="mm-muted-copy">{t("reviewAgentRequiredBody")}</p>
+        <div className="mm-review-actions">
+          <Button size="sm" variant="secondary" disabled={busy || inFlight} onClick={() => void refreshInfo()}>{t("reviewAgentRecheck")}</Button>
+        </div>
+      </div>
+    ) : null}
+    {info && !shown ? <><Button variant="secondary" disabled={busy || inFlight || missingRequiredAgent || !record.profile.transcript.trim()} onClick={() => { if (checking) void recovery.current?.check(); else void generate(); }}>{checking ? t("reviewCheckStatus") : t("reviewDraft")}</Button>{checking ? <p role="status">{t("reviewCheckingStatus")}</p> : null}{!record.profile.transcript.trim() ? <p>{t("reviewNoTranscript")}</p> : null}</> : null}
     {shown ? <>
       <h2>{readonly ? t("reviewPending") : t("reviewTitle")}</h2><p>{readonly ? t("reviewPendingReadOnly") : t("reviewIntro")}</p>
       {unavailableSource ? <div><Notice>{t("reviewConflictPending")}</Notice><strong>{t("reviewAfter")}</strong><pre className="mm-review-transcript">{record.profile.transcript}</pre></div> : null}
