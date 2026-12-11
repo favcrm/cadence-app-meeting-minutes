@@ -27,7 +27,7 @@
     }
   ],
   "provenance": {
-    "source_digest": "sha256:4533c23d95ecf29f16dbc52d613d2a09418b0cd92158aa08ff8f6af0ddcb83d3",
+    "source_digest": "sha256:19367cf951abd708845fc2dc3041fecc905bb9351677ce33173424ec379637ed",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
