@@ -16,8 +16,8 @@
     {
       "name": "client.js",
       "media_type": "text/javascript",
-      "size": 189926,
-      "sha256": "sha256:d5e8e2970b8d3d0ddcd5af517ecff138e3a637fbc4d106709187520625ee80a7"
+      "size": 190090,
+      "sha256": "sha256:9873a19478b478a7301e2e03aa9fcee9f0f5d86f99f4961cc549e4158610b33a"
     },
     {
       "name": "minutes.css",
@@ -27,7 +27,7 @@
     }
   ],
   "provenance": {
-    "source_digest": "sha256:4cb9dd938d95ea4f2097a8bb167fcf60b96ea8ae45365669f7e94250edeb6e0f",
+    "source_digest": "sha256:4533c23d95ecf29f16dbc52d613d2a09418b0cd92158aa08ff8f6af0ddcb83d3",
     "sdk_digest": "sha256:fd65c974511e63b3996e9fa7e438fb4e39df5f508d11636116ef150fcc123e35",
     "toolchain_digest": "sha256:e21cfc8222db408abe6ba5a482520639d9cf4b96481c19aff4b4246af8a65e42"
   },
@@ -118,6 +118,57 @@
             }
           }
         }
+      },
+      "card": {
+        "icon": "mic",
+        "title": {
+          "en": "Ready to record",
+          "zh-TW": "準備好開始錄音"
+        },
+        "subtitle": {
+          "en": "Live speech-to-text with auto-saved draft",
+          "zh-TW": "即時語音轉文字並自動儲存草稿"
+        },
+        "fields": [
+          {
+            "param": "title",
+            "label": {
+              "en": "Title",
+              "zh-TW": "標題"
+            }
+          },
+          {
+            "param": "language",
+            "label": {
+              "en": "Language",
+              "zh-TW": "語言"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "run": "audio_start",
+            "label": {
+              "en": "Start recording",
+              "zh-TW": "開始錄音"
+            },
+            "style": "primary",
+            "params": {
+              "mode": "record"
+            }
+          },
+          {
+            "run": "open_editable",
+            "label": {
+              "en": "Upload audio",
+              "zh-TW": "上載音訊"
+            },
+            "style": "secondary",
+            "params": {
+              "mode": "upload"
+            }
+          }
+        ]
       }
     },
     {

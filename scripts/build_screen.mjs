@@ -235,6 +235,32 @@ const decl = {
           },
         },
       },
+      card: {
+        icon: "mic",
+        title: { en: "Ready to record", "zh-TW": "準備好開始錄音" },
+        subtitle: {
+          en: "Live speech-to-text with auto-saved draft",
+          "zh-TW": "即時語音轉文字並自動儲存草稿",
+        },
+        fields: [
+          { param: "title", label: { en: "Title", "zh-TW": "標題" } },
+          { param: "language", label: { en: "Language", "zh-TW": "語言" } },
+        ],
+        actions: [
+          {
+            run: "audio_start",
+            label: { en: "Start recording", "zh-TW": "開始錄音" },
+            style: "primary",
+            params: { mode: "record" },
+          },
+          {
+            run: "open_editable",
+            label: { en: "Upload audio", "zh-TW": "上載音訊" },
+            style: "secondary",
+            params: { mode: "upload" },
+          },
+        ],
+      },
     },
     {
       id: "all",

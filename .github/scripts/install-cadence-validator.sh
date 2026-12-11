@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tag=v0.7.0-beta.3
+tag=v0.7.1
 archive="cadence-$tag-x86_64-linux.tar.gz"
-sha256=ccf50b2e171a3ad64dcc46500ffa1431165a163e3166caedbaf0e493f0a4ef58
+sha256=82a641094afd8adc00f015a68d7d0b4b70326d4898bee8bd29002e402bb55841
 dir=$(mktemp -d "$RUNNER_TEMP/cadence-validator.XXXXXX")
 
 curl --fail --location --retry 3 \
