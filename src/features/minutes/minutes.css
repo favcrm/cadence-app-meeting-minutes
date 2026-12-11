@@ -1638,6 +1638,14 @@ html[data-cadence-kit] body {
 }
 
 .mm-review h2, .mm-review h3, .mm-review p { margin: 0; }
+.mm-review-agent {
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+.mm-review-agent-callout {
+  display: grid;
+  gap: 0.5rem;
+}
 .mm-review-label, .mm-review-item label { display: grid; gap: 0.25rem; }
 .mm-review-item { display: grid; gap: 0.5rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .mm-review-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 1fr); gap: 0.75rem; align-items: start; }

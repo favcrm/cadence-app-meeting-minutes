@@ -1,7 +1,7 @@
 ---
 app: meeting-minutes
 title: Meeting minutes
-version: '0.10.1'
+version: '0.10.2'
 summary: Keep meeting transcripts, summaries, decisions, and follow-ups in one workspace, with audio capture and owner-approved AI drafting.
 needs:
   connections: []
@@ -56,7 +56,7 @@ listing:
 
 # Meeting minutes
 
-This bundle installs `meeting-minutes` (`0.10.1`) with an app-owned screen
+This bundle installs `meeting-minutes` (`0.10.2`) with an app-owned screen
 (`screens/minutes/`, `app-screens/v2`, including declared Canvas views `record`,
 `all`, and `followups`) built on the pinned `@cadence/app-kit`
 bridge and `@cadence/screen-ui` controls, an app-owned `app-storage/v1` schema
@@ -98,7 +98,9 @@ adapter validate migration hashes and serve `records.list`, `records.show`,
 `records.create`, `records.update` and `screen.route.patch`.
 
 When the host advertises `minutes.review`, a saved meeting can generate an
-editable draft from its transcript. Missing owners and dates stay blank.
+editable draft from its transcript through the bound workspace specialist agent
+(such as `Meeting Note Scribe` / `@meeting-scribe`) when required by the host.
+Missing owners and dates stay blank.
 Reviewers can inspect the supporting lines and revise or exclude items. A
 member's submission waits for an owner; an owner saves only after approving
 the reviewed draft. If the transcript changes, the draft needs reconfirmation
