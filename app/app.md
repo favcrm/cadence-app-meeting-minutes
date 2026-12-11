@@ -2,7 +2,7 @@
 app: meeting-minutes
 title: Meeting minutes
 version: '0.10.1'
-summary: Keep meeting transcripts, summaries, decisions and follow-ups in workspace records, with host audio capture and approved assistant consolidation.
+summary: Keep meeting transcripts, summaries, decisions, and follow-ups in one workspace, with audio capture and owner-approved AI drafting.
 needs:
   connections: []
   requires:
@@ -14,21 +14,44 @@ listing:
   tags: [meetings, minutes, follow-ups]
   publisher:
     name: Cadence
-  about: Meeting minutes keeps full transcripts, executive summaries, source-backed decisions and follow-ups in workspace storage. Start a 1-click live recording or upload an audio file when the workspace enables host audio transcription, paste a transcript in the screen, or ask the workspace assistant to draft or refine minutes; every assistant write stays an owner-approved proposal, and a title you type is never overwritten. This bundle never calls external speech services directly or sends external messages.
+  about: Meeting minutes keeps full transcripts, executive summaries, source-backed decisions, and follow-ups in your workspace. Start a one-click live recording or upload an audio file when workspace transcription is enabled, paste a transcript directly, or ask your workspace assistant to draft and refine minutes. Every AI update stays a proposal until the owner approves it, and titles you type are never overwritten. Your audio and notes never trigger external messages.
   can:
-    - Record live audio or upload audio files via host-mediated transcription
-    - Save meeting transcripts, summaries, decisions and follow-ups without silent transcript clipping
-    - Keep user-chosen titles intact while naming untitled meetings from the discussion
-    - Track open and completed follow-ups across all meetings without inventing owners or dates
-    - Review transcript-backed drafts before approval and save
+    - Record live audio or upload audio files for workspace transcription
+    - Save complete meeting transcripts, summaries, decisions, and follow-ups
+    - Keep titles you type intact while naming untitled meetings automatically
+    - Track open and completed follow-ups without inventing owners or due dates
+    - Review AI-drafted minutes alongside the transcript before approving and saving
   screenshots: []
   setup: []
   data:
     stores:
       - Meeting titles, timestamps, attendee names and tags
       - Pasted or transcribed speech text, summaries, decisions and follow-up items
-      - Host-attributed revision history for every saved change
+      - Revision history for every saved change
     personal: true
+  i18n:
+    zh-HK:
+      title: 會議紀錄
+      tagline: 將錄音、音訊檔案或逐字稿整理成結構化會議紀錄
+      summary: 在工作區統一保存會議逐字稿、摘要、決議及跟進事項，支援即時錄音與上載音訊轉錄，並由工作區擁有人審批 AI 草擬內容。
+      about: 會議紀錄在您的工作區保存完整逐字稿、執行摘要、附原文出處的決議及跟進事項。啟用工作區語音轉錄後，您可一鍵即時錄音或上載音訊檔案，亦可直接貼上逐字稿，或請工作區助手草擬及整理會議紀錄。所有由 AI 擬定的更新均須經工作區擁有人確認方會儲存，您手動輸入的會議標題絕不會被覆寫，亦不會自動對外發送訊息。
+      can:
+        - 透過工作區語音轉錄功能即時錄音或上載會議音訊檔案
+        - 完整保存會議逐字稿、摘要、決議及跟進事項
+        - 保留您自行輸入的會議標題，並自動為未命名會議擬定標題
+        - 跨會議追蹤待辦與已完成跟進事項，絕不憑空填寫負責人或期限
+        - 在確認與儲存前對照逐字稿檢視 AI 草擬的會議紀錄
+    zh-TW:
+      title: 會議紀錄
+      tagline: 將錄音、音訊檔案或逐字稿整理成結構化會議紀錄
+      summary: 在工作區統一保存會議逐字稿、摘要、決議與跟進事項，支援即時錄音與上傳音訊轉錄，並由工作區負責人審核 AI 草擬內容。
+      about: 會議紀錄在您的工作區保存完整逐字稿、執行摘要、附原文出處的決議與跟進事項。啟用工作區語音轉錄後，您可一鍵即時錄音或上傳音訊檔案，亦可直接貼上逐字稿，或請工作區助理草擬及整理會議紀錄。所有由 AI 擬定的更新皆須經工作區負責人確認才會儲存，您手動輸入的會議標題絕不會被覆寫，亦不會自動對外發送訊息。
+      can:
+        - 透過工作區語音轉錄功能即時錄音或上傳會議音訊檔案
+        - 完整保存會議逐字稿、摘要、決議與跟進事項
+        - 保留您自行輸入的會議標題，並自動為未命名會議擬定標題
+        - 跨會議追蹤待辦與已完成跟進事項，絕不憑空填寫負責人或期限
+        - 在確認與儲存前對照逐字稿檢視 AI 草擬的會議紀錄
 ---
 
 # Meeting minutes
