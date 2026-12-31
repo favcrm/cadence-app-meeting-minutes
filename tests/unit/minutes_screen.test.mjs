@@ -1001,13 +1001,13 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     });
     const original = "會".repeat(96_000);
     const complete = `${original}\n[29:57] 唔好發送。`;
-    const medium = "a".repeat(24_000);
+    const medium = "a".repeat(64_000);
 
     async function refuseOversizeThenSave(form, verb) {
       const transcript = form.querySelector("textarea.mm-mono-textarea");
       setReactValue(transcript, original);
       const meter = () => form.querySelector(".mm-wire-meter")?.textContent ?? "";
-      await waitFor(() => meter().includes("288") && meter().includes("49152"));
+      await waitFor(() => meter().includes("288") && meter().includes("131072"));
       const before = meter();
       setReactValue(transcript, complete);
       await waitFor(() => transcript.value === complete);
@@ -1018,7 +1018,7 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
       expect(transcript.value).toBe(complete);
       expect(calls.filter((call) => call.verb === verb)).toEqual([]);
 
-      // 24 KiB exceeds the old 16 KiB cap but fits within the 48 KiB record budget.
+      // 64 KiB exceeds the old 48 KiB cap but fits within the 128 KiB record budget.
       setReactValue(transcript, medium);
       await waitFor(() => transcript.value === medium && !meter());
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -1452,7 +1452,7 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(finalUpdate.args.profile.title_source).toBe("user");
   });
 
-  test("surfaces non-silent draft save error state when live checkpoint exceeds the 48 KiB wire budget", async () => {
+  test("surfaces non-silent draft save error state when live checkpoint exceeds the 128 KiB wire budget", async () => {
     const { container, calls } = mountWithMockHost({
       records: [],
       route: { section: "new", view: "list", record_id: null, segment_id: null },
@@ -1473,7 +1473,7 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
           return { ok: true, data: started };
         }
         if (msg.action === "pause") {
-          const oversized = `Ada Lin: Opening line saved safely.\n${"x".repeat(52_000)}`;
+          const oversized = `Ada Lin: Opening line saved safely.\n${"x".repeat(132_000)}`;
           const paused = makeAudioSnapshot({
             ...getState(),
             phase: "paused",
@@ -1503,7 +1503,7 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     await waitFor(() => container.querySelector('.mm-draft-badge[data-state="error"]') !== null);
     expect(container.querySelector('.mm-draft-badge[data-state="saved"]')).toBeNull();
     expect(container.textContent).toContain("Draft save paused");
-    expect(container.textContent).toContain("49152");
+    expect(container.textContent).toContain("131072");
     expect(calls.filter((c) => c.verb === "records.update")).toHaveLength(0);
   });
 
