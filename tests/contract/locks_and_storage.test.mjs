@@ -10,15 +10,15 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 describe("Toolchain locks, app-storage/v1 migration integrity, and manifest honesty", () => {
-  test("app-kit.lock.json matches vendored @cadence/app-kit@0.8.2 files byte-for-byte", () => {
+  test("app-kit.lock.json matches vendored @cadence/app-kit@0.9.0 files byte-for-byte", () => {
     const lock = JSON.parse(readFileSync(resolve(ROOT, "app-kit.lock.json"), "utf8"));
     expect(lock.schema).toBe("cadence-app-kit-lock/1");
     expect(lock.source).toEqual({
       kind: "commit",
       repo: "favcrm/cadence",
-      source_sha: "7c99811aff5b3592d6552c8c6e9a0ce8b6863ee4",
+      source_sha: "95aae7dd670688fe6772d50138cea885bf0069fa",
     });
-    expect(lock.version).toBe("0.8.2");
+    expect(lock.version).toBe("0.9.0");
     for (const [rel, expectedHash] of Object.entries(lock.files)) {
       const actualHash = sha256(readFileSync(resolve(ROOT, "app-kit", rel)));
       expect(actualHash).toBe(expectedHash);

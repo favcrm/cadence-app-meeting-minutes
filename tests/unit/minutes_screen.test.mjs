@@ -1312,6 +1312,39 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(container.querySelector("#mm-btn-choose-audio-file")).toBeTruthy();
   });
 
+  test("normalizes yue and yue-HK route.params to zh-HK and sends zh-HK on audio start", async () => {
+    for (const rawLang of ["zh-HK", "yue", "yue-HK"]) {
+      const { container, audioCommands } = mountWithMockHost({
+        records: [],
+        route: {
+          section: "new",
+          view: "list",
+          record_id: null,
+          segment_id: null,
+          params: { title: "Cantonese Sync", language: rawLang, mode: "record" },
+        },
+        audioCapture: true,
+      });
+
+      await waitFor(() => container.querySelector("#mm-btn-start-recording") !== null);
+      const langSelect = container.querySelector('[aria-label="Speech language"]');
+      const langValue =
+        langSelect instanceof HTMLSelectElement ? langSelect.value : langSelect?.textContent;
+      expect(langValue).toContain(langSelect instanceof HTMLSelectElement ? "zh-HK" : "Cantonese (HK)");
+
+      container.querySelector("#mm-btn-start-recording").click();
+      await waitFor(() => audioCommands.some((c) => c.action === "start"));
+      expect(audioCommands.find((c) => c.action === "start").language).toBe("zh-HK");
+
+      mountedRoot.unmount();
+      mountedRoot = null;
+      mountedEl.remove();
+      mountedEl = null;
+      channel.resetForTests();
+      resetScopeForTests();
+    }
+  });
+
   test("checkpoints live recording incrementally, preserves user title lock, and updates the same draft on End & save", async () => {
     const { container, calls, emitAudio } = mountWithMockHost({
       records: [],

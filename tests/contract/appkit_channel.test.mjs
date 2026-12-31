@@ -68,6 +68,7 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     resetScopeForTests();
     let hostPort = null;
     let initPayload = null;
+    const receivedAudio = [];
 
     const ch = createChannel();
     ch.start({
@@ -105,6 +106,7 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
         return;
       }
       if (msg?.op === "audio-session") {
+        receivedAudio.push(msg);
         const state = {
           session_id: "sess-01",
           mode: "record",
@@ -203,6 +205,19 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     );
     expect(snap.phase).toBe("recording");
     expect(ch.getAudioSession()?.level).toBe(64);
+
+    // @cadence/app-kit@0.9.0 forwards "zh-HK" and "yue" speech language hints over the wire.
+    const cantoneseSnap = await ch.audioSession(
+      { installId: INSTALL_ID, digest: DIGEST, contextId: "org-test" },
+      { action: "start", language: "zh-HK" },
+    );
+    expect(cantoneseSnap.phase).toBe("recording");
+    const yueSnap = await ch.audioSession(
+      { installId: INSTALL_ID, digest: DIGEST, contextId: "org-test" },
+      { action: "start", language: "yue" },
+    );
+    expect(yueSnap.phase).toBe("recording");
+    expect(receivedAudio.map((m) => m.language)).toEqual(["zh", "zh-HK", "yue"]);
 
     let missingErr = null;
     try {

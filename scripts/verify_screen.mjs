@@ -177,8 +177,8 @@ if (
   kitLock.schema !== "cadence-app-kit-lock/1" ||
   kitLock.source.kind !== "commit" ||
   kitLock.source.repo !== "favcrm/cadence" ||
-  kitLock.source.source_sha !== "7c99811aff5b3592d6552c8c6e9a0ce8b6863ee4" ||
-  kitLock.version !== "0.8.2"
+  kitLock.source.source_sha !== "95aae7dd670688fe6772d50138cea885bf0069fa" ||
+  kitLock.version !== "0.9.0"
 ) {
   fail("app-kit lock identity mismatch");
 }
