@@ -41,7 +41,7 @@ import {
 import type { MeetingProfile, MeetingRecord } from "./types";
 
 type CaptureMode = "record" | "upload" | "paste";
-type LanguageChoice = "auto" | "zh" | "en";
+type LanguageChoice = "auto" | "zh-HK" | "zh" | "en";
 
 interface DraftRecordState {
   id: string;
@@ -62,6 +62,7 @@ function parseTitleParam(raw: string | undefined): string {
 }
 
 function parseLanguageParam(raw: string | undefined): LanguageChoice {
+  if (raw === "zh-HK" || raw === "yue" || raw === "yue-HK") return "zh-HK";
   return raw === "zh" || raw === "en" || raw === "auto" ? raw : "auto";
 }
 
@@ -840,6 +841,7 @@ export default function NewMeetingPage({
   const languageOptions = useMemo(
     () => [
       { value: "auto", label: t("langAuto") },
+      { value: "zh-HK", label: t("langZhHk") },
       { value: "zh", label: t("langZh") },
       { value: "en", label: t("langEn") },
     ],

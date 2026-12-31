@@ -218,10 +218,11 @@ const decl = {
         title: { type: "string" },
         language: {
           type: "enum",
-          values: ["auto", "zh", "en"],
+          values: ["auto", "zh-HK", "zh", "en"],
           labels: {
             auto: { en: "Auto", "zh-TW": "自動" },
-            zh: { en: "Chinese / Cantonese", "zh-TW": "中文 / 粵語" },
+            "zh-HK": { en: "Cantonese (HK)", "zh-TW": "廣東話（香港）" },
+            zh: { en: "Mandarin / Chinese", "zh-TW": "普通話／中文" },
             en: { en: "English", "zh-TW": "英文" },
           },
         },
