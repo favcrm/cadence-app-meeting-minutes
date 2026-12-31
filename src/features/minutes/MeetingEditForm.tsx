@@ -4,7 +4,7 @@ import { channel } from "../../bridge/channel";
 import type { DisplayScope } from "../../bridge/scope";
 import {
   measureArgsBytes,
-  SCREEN_SERVICE_ARGS_BYTES,
+  RECORD_SERVICE_ARGS_BYTES,
   serviceCall,
 } from "../../bridge/services";
 import { useMinutesText } from "./i18n";
@@ -40,7 +40,7 @@ interface DraftFollowup {
   status: "open" | "done";
 }
 
-const WIRE_METER_WARN_BYTES = Math.floor(SCREEN_SERVICE_ARGS_BYTES * 0.85);
+const WIRE_METER_WARN_BYTES = Math.floor(RECORD_SERVICE_ARGS_BYTES * 0.85);
 
 export default function MeetingEditForm({
   formId,
@@ -188,7 +188,7 @@ export default function MeetingEditForm({
     typedTitle,
   ]);
 
-  const overWireCap = candidateArgs.bytes > SCREEN_SERVICE_ARGS_BYTES;
+  const overWireCap = candidateArgs.bytes > RECORD_SERVICE_ARGS_BYTES;
   const showWireMeter = candidateArgs.bytes >= WIRE_METER_WARN_BYTES;
 
   const statusOptions = useMemo(
@@ -216,7 +216,7 @@ export default function MeetingEditForm({
       setSubmitError(
         t("wireBudgetExceeded", {
           used: candidateArgs.bytes,
-          max: SCREEN_SERVICE_ARGS_BYTES,
+          max: RECORD_SERVICE_ARGS_BYTES,
         }),
       );
       return;
@@ -246,7 +246,7 @@ export default function MeetingEditForm({
   const wireErrorText = overWireCap
     ? t("wireBudgetExceeded", {
         used: candidateArgs.bytes,
-        max: SCREEN_SERVICE_ARGS_BYTES,
+        max: RECORD_SERVICE_ARGS_BYTES,
       })
     : undefined;
 
@@ -367,7 +367,7 @@ export default function MeetingEditForm({
 
       {showWireMeter ? (
         <div className="mm-wire-meter num" data-over={overWireCap ? "true" : undefined}>
-          {t("wireBudgetUsage", { used: candidateArgs.bytes, max: SCREEN_SERVICE_ARGS_BYTES })}
+          {t("wireBudgetUsage", { used: candidateArgs.bytes, max: RECORD_SERVICE_ARGS_BYTES })}
         </div>
       ) : null}
 

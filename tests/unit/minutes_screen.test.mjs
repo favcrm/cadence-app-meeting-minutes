@@ -1001,13 +1001,13 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     });
     const original = "會".repeat(96_000);
     const complete = `${original}\n[29:57] 唔好發送。`;
-    const short = "[00:00] 唔好發送個 draft。\n[00:10] QA 簽核後再 send。";
+    const medium = "a".repeat(24_000);
 
     async function refuseOversizeThenSave(form, verb) {
       const transcript = form.querySelector("textarea.mm-mono-textarea");
       setReactValue(transcript, original);
       const meter = () => form.querySelector(".mm-wire-meter")?.textContent ?? "";
-      await waitFor(() => meter().includes("288"));
+      await waitFor(() => meter().includes("288") && meter().includes("49152"));
       const before = meter();
       setReactValue(transcript, complete);
       await waitFor(() => transcript.value === complete);
@@ -1018,11 +1018,12 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
       expect(transcript.value).toBe(complete);
       expect(calls.filter((call) => call.verb === verb)).toEqual([]);
 
-      setReactValue(transcript, short);
-      await waitFor(() => transcript.value === short && !meter());
+      // 24 KiB exceeds the old 16 KiB cap but fits within the 48 KiB record budget.
+      setReactValue(transcript, medium);
+      await waitFor(() => transcript.value === medium && !meter());
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await waitFor(() => calls.some((call) => call.verb === verb));
-      expect(calls.find((call) => call.verb === verb).args.profile.transcript).toBe(short);
+      expect(calls.find((call) => call.verb === verb).args.profile.transcript).toBe(medium);
     }
 
     await waitFor(() => container.querySelector("#mm-create-form") !== null);
@@ -1416,6 +1417,61 @@ describe("Meeting minutes domain model & dedicated full-page screen interactions
     expect(finalUpdate.args.expected_revision).toBe(2);
     expect(finalUpdate.args.profile.title).toBe("Founder Standup");
     expect(finalUpdate.args.profile.title_source).toBe("user");
+  });
+
+  test("surfaces non-silent draft save error state when live checkpoint exceeds the 48 KiB wire budget", async () => {
+    const { container, calls } = mountWithMockHost({
+      records: [],
+      route: { section: "new", view: "list", record_id: null, segment_id: null },
+      audioCapture: true,
+      onAudioSession(msg, { emitAudio: emit, getState }) {
+        if (msg.action === "start") {
+          const started = makeAudioSnapshot({
+            session_id: "sess-over-budget-1",
+            mode: "record",
+            phase: "recording",
+            held_at: "2026-11-13T04:00:00Z",
+            elapsed_seconds: 16,
+            segments_total: 1,
+            segments_done: 1,
+            transcript: "Ada Lin: Opening line saved safely.",
+          });
+          emit(started);
+          return { ok: true, data: started };
+        }
+        if (msg.action === "pause") {
+          const oversized = `Ada Lin: Opening line saved safely.\n${"x".repeat(52_000)}`;
+          const paused = makeAudioSnapshot({
+            ...getState(),
+            phase: "paused",
+            elapsed_seconds: 40,
+            segments_total: 2,
+            segments_done: 2,
+            transcript: oversized,
+          });
+          emit(paused);
+          return { ok: true, data: paused };
+        }
+        return { ok: true, data: getState() };
+      },
+    });
+
+    await waitFor(() => container.querySelector("#mm-btn-start-recording") !== null);
+    container.querySelector("#mm-btn-start-recording").click();
+    await waitFor(() => container.querySelector('.mm-draft-badge[data-state="saved"]') !== null);
+    expect(calls.filter((c) => c.verb === "records.create")).toHaveLength(1);
+
+    const pauseBtn = [...container.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("Pause"),
+    );
+    expect(pauseBtn).toBeTruthy();
+    pauseBtn.click();
+
+    await waitFor(() => container.querySelector('.mm-draft-badge[data-state="error"]') !== null);
+    expect(container.querySelector('.mm-draft-badge[data-state="saved"]')).toBeNull();
+    expect(container.textContent).toContain("Draft save paused");
+    expect(container.textContent).toContain("49152");
+    expect(calls.filter((c) => c.verb === "records.update")).toHaveLength(0);
   });
 
   test("archives an auto-saved draft when discarding a live recording session", async () => {

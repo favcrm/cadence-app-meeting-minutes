@@ -6,6 +6,19 @@ type Bag = Record<string, unknown>;
 
 /** Hosted screen service call args byte ceiling (`screen-services.ts`). */
 export const SCREEN_SERVICE_ARGS_BYTES = 16 * 1024;
+/**
+ * Hosted record/review write args byte ceiling.
+ * Matches currently deployed Cadence host's `recordArgsLimit` (48 KiB) for zero
+ * deploy-order risk; `agenticos-v2` already allows 128 KiB and this can be
+ * bumped once Cadence's host bump ships.
+ */
+export const RECORD_SERVICE_ARGS_BYTES = 48 * 1024;
+
+const RECORD_BUDGET_VERBS = new Set(["records.create", "records.update", "minutes.review"]);
+
+export function argBytesLimitForVerb(verb: string): number {
+  return RECORD_BUDGET_VERBS.has(verb) ? RECORD_SERVICE_ARGS_BYTES : SCREEN_SERVICE_ARGS_BYTES;
+}
 
 export interface CallArgs {
   "records.list": { query?: string; limit?: number; cursor?: string };
@@ -62,8 +75,10 @@ export function cleanArgs(verb: string, args: Bag): Bag {
     }
   }
   const value = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
-  if (new TextEncoder().encode(JSON.stringify(value)).length > SCREEN_SERVICE_ARGS_BYTES) {
-    throw new ApiError("Meeting minutes request exceeds its 16 KiB wire budget", 413);
+  const limit = argBytesLimitForVerb(verb);
+  if (new TextEncoder().encode(JSON.stringify(value)).length > limit) {
+    const label = limit === RECORD_SERVICE_ARGS_BYTES ? "48 KiB" : "16 KiB";
+    throw new ApiError(`Meeting minutes request exceeds its ${label} wire budget`, 413);
   }
   return value;
 }
