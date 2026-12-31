@@ -8,11 +8,10 @@ type Bag = Record<string, unknown>;
 export const SCREEN_SERVICE_ARGS_BYTES = 16 * 1024;
 /**
  * Hosted record/review write args byte ceiling.
- * Matches currently deployed Cadence host's `recordArgsLimit` (48 KiB) for zero
- * deploy-order risk; `agenticos-v2` already allows 128 KiB and this can be
- * bumped once Cadence's host bump ships.
+ * Matches the live Cadence host (`favcrm/cadence#2833`) and `agenticos-v2`
+ * `recordArgsLimit` (128 KiB).
  */
-export const RECORD_SERVICE_ARGS_BYTES = 48 * 1024;
+export const RECORD_SERVICE_ARGS_BYTES = 128 * 1024;
 
 const RECORD_BUDGET_VERBS = new Set(["records.create", "records.update", "minutes.review"]);
 
@@ -77,7 +76,7 @@ export function cleanArgs(verb: string, args: Bag): Bag {
   const value = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
   const limit = argBytesLimitForVerb(verb);
   if (new TextEncoder().encode(JSON.stringify(value)).length > limit) {
-    const label = limit === RECORD_SERVICE_ARGS_BYTES ? "48 KiB" : "16 KiB";
+    const label = limit === RECORD_SERVICE_ARGS_BYTES ? "128 KiB" : "16 KiB";
     throw new ApiError(`Meeting minutes request exceeds its ${label} wire budget`, 413);
   }
   return value;
