@@ -18,7 +18,7 @@ import { channel, useAudioSession, useCanAudioCapture, type MinutesLeaveState } 
 import type { DisplayScope } from "../../bridge/scope";
 import {
   measureArgsBytes,
-  SCREEN_SERVICE_ARGS_BYTES,
+  RECORD_SERVICE_ARGS_BYTES,
   serviceCall,
 } from "../../bridge/services";
 import { useMinutesText } from "./i18n";
@@ -52,7 +52,7 @@ interface DraftRecordState {
 }
 
 const VOICE_BAR_COUNT = 28;
-const WIRE_METER_WARN_BYTES = Math.floor(SCREEN_SERVICE_ARGS_BYTES * 0.85);
+const WIRE_METER_WARN_BYTES = Math.floor(RECORD_SERVICE_ARGS_BYTES * 0.85);
 const CHECKPOINT_INTERVAL_MS = 15_000;
 
 function parseTitleParam(raw: string | undefined): string {
@@ -298,7 +298,10 @@ export default function NewMeetingPage({
         if (!mountedRef.current || createInFlight.current) return;
         const candidate = buildCandidateArgs(override);
         if (!candidate.profile.transcript.trim()) return;
-        if (candidate.bytes > SCREEN_SERVICE_ARGS_BYTES) return;
+        if (candidate.bytes > RECORD_SERVICE_ARGS_BYTES) {
+          if (mountedRef.current) setDraftSaveState("error");
+          return;
+        }
         const existingDraft = draftRecordRef.current;
         if (existingDraft && !canUpdate) return;
         if (
@@ -548,7 +551,7 @@ export default function NewMeetingPage({
     [capturedDurationSeconds, capturedHeldAt, createdAtIso, participantsRaw, transcript, typedTitle],
   );
 
-  const overWireCap = candidateArgs.bytes > SCREEN_SERVICE_ARGS_BYTES;
+  const overWireCap = candidateArgs.bytes > RECORD_SERVICE_ARGS_BYTES;
   const showWireMeter = candidateArgs.bytes >= WIRE_METER_WARN_BYTES;
 
   const persistMeeting = async (override?: {
@@ -565,11 +568,11 @@ export default function NewMeetingPage({
       setSubmitError(t("createEmptyError"));
       return;
     }
-    if (next.bytes > SCREEN_SERVICE_ARGS_BYTES) {
+    if (next.bytes > RECORD_SERVICE_ARGS_BYTES) {
       setSubmitError(
         t("wireBudgetExceeded", {
           used: next.bytes,
-          max: SCREEN_SERVICE_ARGS_BYTES,
+          max: RECORD_SERVICE_ARGS_BYTES,
         }),
       );
       return;
@@ -872,7 +875,7 @@ export default function NewMeetingPage({
   const wireErrorText = overWireCap
     ? t("wireBudgetExceeded", {
         used: candidateArgs.bytes,
-        max: SCREEN_SERVICE_ARGS_BYTES,
+        max: RECORD_SERVICE_ARGS_BYTES,
       })
     : undefined;
 
@@ -950,6 +953,8 @@ export default function NewMeetingPage({
         </div>
       </div>
 
+      {audioBusy && wireErrorText ? <ErrorNotice>{wireErrorText}</ErrorNotice> : null}
+
       {showRawTranscriptEditor ? (
         <>
           <Field
@@ -976,7 +981,7 @@ export default function NewMeetingPage({
             <div className="mm-wire-meter num" data-over={overWireCap ? "true" : undefined}>
               {t("wireBudgetUsage", {
                 used: candidateArgs.bytes,
-                max: SCREEN_SERVICE_ARGS_BYTES,
+                max: RECORD_SERVICE_ARGS_BYTES,
               })}
             </div>
           ) : null}
@@ -1592,7 +1597,7 @@ export default function NewMeetingPage({
                 <div className="mm-wire-meter num" data-over={overWireCap ? "true" : undefined}>
                   {t("wireBudgetUsage", {
                     used: candidateArgs.bytes,
-                    max: SCREEN_SERVICE_ARGS_BYTES,
+                    max: RECORD_SERVICE_ARGS_BYTES,
                   })}
                 </div>
               ) : null}

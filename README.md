@@ -1,4 +1,4 @@
-# Meeting minutes (`meeting-minutes` `0.9.3`)
+# Meeting minutes (`meeting-minutes` `0.10.2`)
 
 Structured meeting notes, decisions, follow-ups, inline live audio recording, multi-format audio file upload, and bundled agent/MCP skills for hosted Cadence workspaces.
 
@@ -12,7 +12,7 @@ Structured meeting notes, decisions, follow-ups, inline live audio recording, mu
     When an audio segment fails, the transcript stays visible but cannot be saved until the failed segments are recovered. Retry or discard the capture.
   - **Meeting detail (`MeetingDetailPage`)**: Dedicated full-page detail view (`← All meetings`, inline title rename, `Summary | Decisions & Follow-ups | Transcript | History` tabs, and full-page editor).
   - **Draft review**: On a compatible hosted board, draft minutes from a saved transcript with the workspace text model. Inspect source lines, edit or exclude entries, and request owner approval if you cannot save. A changed transcript requires reconfirmation; it does not overwrite approved minutes.
-  - **Transcript size**: New and Edit measure the complete save request against the app's 16 KiB screen limit. If it does not fit, no write is sent and the full transcript remains available to copy or split.
+  - **Transcript size**: New and Edit measure the complete save request against the app's 48 KiB record save limit (other screen verbs keep the 16 KiB limit). If it does not fit, no write is sent, auto-checkpointing enters a visible paused/error state, and the full transcript remains available to copy or split.
 - **App-owned logical storage**: `app/app-storage.json` (`app-storage/v1`, `record_kind: "meeting"`, `default_table: "meetings"`) + `app/storage/001-initial.json`.
   - User-provided titles (`title_source: "user"`) take precedence over generated headings and are protected against downgrade to `"generated"` in both the client and `record_write_schema`.
   - Missing follow-up owners or due dates remain `null` (`Unassigned` / `No due date`) and are never fabricated.

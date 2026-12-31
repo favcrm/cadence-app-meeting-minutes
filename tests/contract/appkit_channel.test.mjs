@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { admitted, channel, createChannel } from "../../src/bridge/channel.ts";
 import { getScope, resetScopeForTests, scopeError } from "../../src/bridge/scope.ts";
-import { cleanArgs, SCREEN_SERVICE_ARGS_BYTES } from "../../src/bridge/services.ts";
+import {
+  cleanArgs,
+  RECORD_SERVICE_ARGS_BYTES,
+  SCREEN_SERVICE_ARGS_BYTES,
+} from "../../src/bridge/services.ts";
 
 const NONCE = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const DIGEST = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -224,19 +228,144 @@ describe("Meeting minutes @cadence/app-kit bridge contract", () => {
     ch.resetForTests();
   });
 
-  test("enforces the 16 KiB wire args ceiling and closed field allowlist", () => {
+  test("enforces 48 KiB wire args ceiling for record/review writes, 16 KiB for smaller verbs, and closed field allowlist", () => {
     expect(SCREEN_SERVICE_ARGS_BYTES).toBe(16384);
+    expect(RECORD_SERVICE_ARGS_BYTES).toBe(49152);
     expect(() =>
       cleanArgs("records.show", { record_id: "mtg-1", unexpected_field: true }),
     ).toThrow(/Refused Meeting minutes field/);
 
-    const oversizedTranscript = "x".repeat(17000);
+    // Between 16 KiB and 48 KiB: allowed for record/review writes.
+    const midTranscript = "x".repeat(24000);
+    expect(
+      cleanArgs("records.create", {
+        record_id: "mtg-mid",
+        profile: { transcript: midTranscript },
+      }),
+    ).toEqual({ record_id: "mtg-mid", profile: { transcript: midTranscript } });
+    expect(
+      cleanArgs("records.update", {
+        record_id: "mtg-mid",
+        expected_revision: 1,
+        profile: { transcript: midTranscript },
+      }),
+    ).toEqual({
+      record_id: "mtg-mid",
+      expected_revision: 1,
+      profile: { transcript: midTranscript },
+    });
+    expect(
+      cleanArgs("minutes.review", {
+        op: "submit",
+        record_id: "mtg-mid",
+        expected_revision: 1,
+        request_id: "req-mid",
+        draft: { summary: midTranscript },
+      }),
+    ).toEqual({
+      op: "submit",
+      record_id: "mtg-mid",
+      expected_revision: 1,
+      request_id: "req-mid",
+      draft: { summary: midTranscript },
+    });
+
+    // Above 48 KiB: refused for record/review writes with 48 KiB message.
+    const oversizedRecordTranscript = "x".repeat(50000);
     expect(() =>
       cleanArgs("records.create", {
         record_id: "mtg-huge",
-        profile: { transcript: oversizedTranscript },
+        profile: { transcript: oversizedRecordTranscript },
       }),
+    ).toThrow(/48 KiB wire budget/);
+    expect(() =>
+      cleanArgs("records.update", {
+        record_id: "mtg-huge",
+        expected_revision: 1,
+        profile: { transcript: oversizedRecordTranscript },
+      }),
+    ).toThrow(/48 KiB wire budget/);
+    expect(() =>
+      cleanArgs("minutes.review", {
+        op: "submit",
+        record_id: "mtg-huge",
+        expected_revision: 1,
+        request_id: "req-huge",
+        draft: { summary: oversizedRecordTranscript },
+      }),
+    ).toThrow(/48 KiB wire budget/);
+
+    // Smaller verbs keep the 16 KiB wire ceiling.
+    const oversizedReadQuery = "q".repeat(17000);
+    expect(() =>
+      cleanArgs("records.list", { query: oversizedReadQuery }),
     ).toThrow(/16 KiB wire budget/);
+    expect(() =>
+      cleanArgs("records.show", { record_id: oversizedReadQuery }),
+    ).toThrow(/16 KiB wire budget/);
+    expect(() =>
+      cleanArgs("screen.route.patch", { record_id: oversizedReadQuery }),
+    ).toThrow(/16 KiB wire budget/);
+  });
+
+  test("forwards >16 KiB (<=48 KiB) records.create payload over the @cadence/app-kit bridge", async () => {
+    resetScopeForTests();
+    let hostPort = null;
+    const received = [];
+    const ch = createChannel();
+    ch.start({
+      boot: {
+        tag: "minutes",
+        bridge_nonce: NONCE,
+        generation: 2,
+        parent_origin: "http://localhost:3187",
+      },
+      parent: {
+        postMessage(_msg, _origin, transfer) {
+          hostPort = transfer[0];
+        },
+      },
+    });
+    hostPort.onmessage = (event) => {
+      const msg = event.data;
+      if (msg?.op === "ready") {
+        hostPort.postMessage(makePush());
+        return;
+      }
+      if (msg?.op === "call") {
+        received.push(msg);
+        hostPort.postMessage({ v: 2, op: "reply", id: msg.id, ok: true, data: { record: { id: msg.args.record_id } } });
+      }
+    };
+    hostPort.start();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const transcript = "a".repeat(24000);
+    await ch.call(
+      { installId: INSTALL_ID, digest: DIGEST, contextId: "org-test" },
+      "records.create",
+      { record_id: "mtg-24k", profile: { transcript } },
+    );
+    expect(received).toHaveLength(1);
+    expect(received[0].verb).toBe("records.create");
+    expect(received[0].args.profile.transcript.length).toBe(24000);
+
+    // Smaller verb still rejected over 16 KiB by createScreenBridge.
+    let listErr = null;
+    try {
+      await ch.call(
+        { installId: INSTALL_ID, digest: DIGEST, contextId: "org-test" },
+        "records.list",
+        { query: "q".repeat(17000) },
+      );
+    } catch (err) {
+      listErr = err;
+    }
+    expect(listErr?.status).toBe(400);
+    expect(received).toHaveLength(1);
+
+    hostPort.close();
+    ch.resetForTests();
   });
 
   test("admits section=new route and publishes generic v2 leave state while rejecting malformed actions", async () => {
